@@ -3095,7 +3095,7 @@ function rodapeHTML() {
         <h4>Privacidade</h4>
         <p>Contato de anunciante protegido. Dados pessoais mínimos. Política de correção e exclusão na área do usuário.</p>
         <p class="mini">Ciclo ${esc(S.cicloAtivo)}${dataCarga() ? ' · dados de ' + dataCarga() : ''}</p>
-        <p class="mini fraco" title="Versão do site">versão 2026-11-28 19:45 · 071619a</p>
+        <p class="mini fraco" title="Versão do site">versão 2026-11-28 19:48 · 477a773</p>
       </div>
     </div>
   </div></footer>`;
@@ -12794,11 +12794,16 @@ table.tabela tbody tr:nth-child(1) td:first-child{font-weight:800;color:var(--az
   .mapa-area{border-bottom:0;border-right:1px solid var(--linha-2)}
 }
 /* o svg manda na altura (proporção do viewBox): nada de altura fixa */
-/* nenhum max-height aqui: ele cortava o desenho e, com o
-   preserveAspectRatio, sobrava faixa em branco dentro do svg.
-   A altura sai da proporção real da malha (viewBox). */
+/* A altura sai da proporção real da malha (viewBox), sem max-height: cortar
+   por altura deixava faixa em branco e esticava o desenho. Para o mapa não
+   ficar alto demais no desktop, quem limita é a LARGURA da caixa. */
 .mapa-svg{
-  display:block;width:100%;height:auto;
+  display:block;width:100%;height:auto;margin:0 auto;
+  max-width:100%;
+}
+@media (min-width:820px){
+  .mapa-area{display:flex;align-items:center;justify-content:center}
+  .mapa-svg{max-width:520px}
 }
 .mapa-terra{fill:#fff;stroke:none}
 .mapa-borda{fill:none;stroke:#c9d3e4;stroke-width:1.1;stroke-linejoin:round}
