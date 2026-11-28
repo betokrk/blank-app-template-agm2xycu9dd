@@ -3095,7 +3095,7 @@ function rodapeHTML() {
         <h4>Privacidade</h4>
         <p>Contato de anunciante protegido. Dados pessoais mínimos. Política de correção e exclusão na área do usuário.</p>
         <p class="mini">Ciclo ${esc(S.cicloAtivo)}${dataCarga() ? ' · dados de ' + dataCarga() : ''}</p>
-        <p class="mini fraco" title="Versão do site">versão 2026-11-28 19:20 · 0c09be2</p>
+        <p class="mini fraco" title="Versão do site">versão 2026-11-28 19:45 · 071619a</p>
       </div>
     </div>
   </div></footer>`;
@@ -6384,13 +6384,35 @@ const GEO_CIDADES = {
  }
 };
 
-/* projeção simples (equirretangular) com a caixa do Sul + DF + SP */
-function geoCx() {
-  return { lon0: -58.6, lon1: -46.2, lat0: -34.2, lat1: -14.6, w: 640, h: 520 };
-}
+/* Projeção equirretangular com a correção de latitude.
+   Um grau de longitude, a ~28°S, mede cos(28°) ≈ 0,883 de um grau de
+   latitude. Sem esse fator o mapa sai esticado na vertical — foi o que
+   aconteceu na primeira versão. Aqui a caixa é calculada a partir da
+   própria malha, então o desenho mantém a proporção real. */
+const GEO_BOX = (() => {
+  let lon0 = 999, lon1 = -999, lat0 = 999, lat1 = -999;
+  Object.keys(GEO_ESTADOS).forEach(uf => {
+    (GEO_ESTADOS[uf] || []).forEach(anel => anel.forEach(([lon, lat]) => {
+      if (lon < lon0) lon0 = lon;
+      if (lon > lon1) lon1 = lon;
+      if (lat < lat0) lat0 = lat;
+      if (lat > lat1) lat1 = lat;
+    }));
+  });
+  const latMed = (lat0 + lat1) / 2;
+  const k = Math.cos(latMed * Math.PI / 180);   /* fator de longitude */
+  const larg = (lon1 - lon0) * k;
+  const alt = (lat1 - lat0);
+  const W = 640;
+  const H = Math.round(W * alt / larg);         /* altura pela proporção real */
+  return { lon0, lon1, lat0, lat1, k, w: W, h: H };
+})();
+
+function geoCx() { return GEO_BOX; }
+
 function geoProj(lat, lon) {
-  const c = geoCx();
-  const x = (lon - c.lon0) / (c.lon1 - c.lon0) * c.w;
+  const c = GEO_BOX;
+  const x = (lon - c.lon0) * c.k / ((c.lon1 - c.lon0) * c.k) * c.w;
   const y = (c.lat1 - lat) / (c.lat1 - c.lat0) * c.h;
   return [Math.round(x * 10) / 10, Math.round(y * 10) / 10];
 }
@@ -6426,8 +6448,23 @@ function mapaSVG(provas, ciclo) {
 function mapaProvas(ciclo) {
   const hoje = hojeISO();
   const itens = [];
-  const vistos = new Set();
-  const chave = (cidade, data) => norm(String(cidade || '')) + '|' + String(data || '');
+  /* A MESMA prova aparece em duas fontes com 1 dia de diferença: o evento
+     cadastrado em 12/11 e o calendário em 11/11 (Pato Branco). Deduplicar
+     por cidade+data exata deixava as duas no mapa. A regra agora é: mesma
+     cidade e até 3 dias de distância = mesma prova; o evento cadastrado
+     vence, porque é ele que tem o resultado. */
+  const porCidade = new Map();
+  const jaTem = (cidade, data) => {
+    const lista = porCidade.get(norm(String(cidade || ''))) || [];
+    const t = Date.parse(String(data) + 'T12:00:00');
+    return lista.some(d => Math.abs(Date.parse(d + 'T12:00:00') - t) <= 3 * 86400000);
+  };
+  const marcar = (cidade, data) => {
+    const k = norm(String(cidade || ''));
+    const lista = porCidade.get(k) || [];
+    lista.push(String(data));
+    porCidade.set(k, lista);
+  };
   const temResultado = new Set((S.inscricoes || []).map(i => i.eventoId));
 
   /* 1) provas cadastradas no portal (podem já ter resultado) */
@@ -6439,8 +6476,8 @@ function mapaProvas(ciclo) {
     if (!cidade) return;
     const comResultado = temResultado.has(e.id) || e.tipo === 'final';
     const feita = String(e.dataInicio) <= hoje;
-    const k = chave(cidade, e.dataInicio);
-    vistos.add(k);
+    if (jaTem(cidade, e.dataInicio)) return;   /* já plotada */
+    marcar(cidade, e.dataInicio);
     itens.push({
       cidade, uf: e.uf || '', data: e.dataInicio,
       feita, aberta: feita && comResultado,
@@ -6454,9 +6491,8 @@ function mapaProvas(ciclo) {
     if (!x.data) return;
     const cicloDoItem = x.ciclo || String(x.data).slice(0, 4);
     if (String(cicloDoItem) !== String(ciclo)) return;
-    const k = chave(x.cidade, x.data);
-    if (vistos.has(k)) return;
-    vistos.add(k);
+    if (jaTem(x.cidade, x.data)) return;       /* já plotada pelo evento */
+    marcar(x.cidade, x.data);
     itens.push({
       cidade: x.cidade || '', uf: x.uf || (GEO_CIDADES[x.cidade] || {}).uf || '',
       data: x.data, feita: String(x.data) < hoje, aberta: false,
@@ -12758,8 +12794,11 @@ table.tabela tbody tr:nth-child(1) td:first-child{font-weight:800;color:var(--az
   .mapa-area{border-bottom:0;border-right:1px solid var(--linha-2)}
 }
 /* o svg manda na altura (proporção do viewBox): nada de altura fixa */
+/* nenhum max-height aqui: ele cortava o desenho e, com o
+   preserveAspectRatio, sobrava faixa em branco dentro do svg.
+   A altura sai da proporção real da malha (viewBox). */
 .mapa-svg{
-  display:block;width:100%;height:auto;max-height:min(58vh,440px);
+  display:block;width:100%;height:auto;
 }
 .mapa-terra{fill:#fff;stroke:none}
 .mapa-borda{fill:none;stroke:#c9d3e4;stroke-width:1.1;stroke-linejoin:round}
