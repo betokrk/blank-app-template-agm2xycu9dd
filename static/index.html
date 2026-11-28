@@ -3095,7 +3095,7 @@ function rodapeHTML() {
         <h4>Privacidade</h4>
         <p>Contato de anunciante protegido. Dados pessoais mínimos. Política de correção e exclusão na área do usuário.</p>
         <p class="mini">Ciclo ${esc(S.cicloAtivo)}${dataCarga() ? ' · dados de ' + dataCarga() : ''}</p>
-        <p class="mini fraco" title="Versão do site">versão 2026-11-28 12:08 · 5387b8e</p>
+        <p class="mini fraco" title="Versão do site">versão 2026-11-28 13:37 · 5670e1b</p>
       </div>
     </div>
   </div></footer>`;
@@ -3189,213 +3189,211 @@ function fecharModal() { const m = $('#modalFundo'); if (m) m.remove(); }
    Todo número vem do motor (Motor.ranking) ou dos eventos já carregados
    em S. Nada é inventado aqui.
    ===================================================================== */
+/* =====================================================================
+   PÁGINAS PÚBLICAS — 1: início, rankings, provas, busca
+   ===================================================================== */
+
+/* =====================================================================
+   Página inicial — cópia de distribuição e estética da referência
+
+   Ordem e proporção exatamente como o dono enviou:
+     1. cabeçalho: logo FP + nome + duas barras (ouro e azul) sobre foto,
+        com busca e sino no canto superior direito
+     2. "Temporada 2027 ⌄" — só o seletor, sem cartões de contagem
+     3. Ranking por categoria (pílulas) + os 3 primeiros + ver completo
+     4. Próximas credenciadoras (data em bloco azul, cidade, selo)
+     5. Temporada (anel de progresso + realizadas/restantes/total)
+     6. Últimas provas realizadas (check verde, selo Oficial/Transcrito)
+     7. barra inferior fixa
+
+   Sem título grande, sem cartões de números, sem banner na home.
+   Todo dado vem do motor e dos eventos já carregados.
+   ===================================================================== */
 function pgInicio(el, r) {
   const ciclo = r.params.ciclo || S.cicloAtivo;
   const disp = ciclosDisponiveis();
   const c = cicloDe(ciclo) || disp[disp.length - 1];
   const cicloOk = c && c.disponivel !== false ? c.id : (disp[disp.length - 1] || {}).id;
-  const rk = Motor.ranking({ ciclo: cicloOk });
-  const conteudo = rk.linhas;
-  const hab = conteudo.filter(x => x.habilitado).length;
 
-  const nCavalos = new Set(conteudo.map(l => l.cavaloId)).size;
-  const nGinetes = new Set(conteudo.map(l => l.gineteId)).size;
-
-  /* ---------- provas do ciclo: realizadas e previstas ---------- */
+  /* ---------- provas do ciclo ---------- */
   const provasCiclo = (S.eventos || []).filter(e =>
     e.tipo === 'credenciadora' && String(e.ciclo || '') === String(cicloOk) && e.dataInicio);
   const hoje = hojeISO();
   const realizadas = provasCiclo.filter(e => String(e.dataInicio) <= hoje);
   const proximas = provasCiclo.filter(e => String(e.dataInicio) > hoje)
     .sort((a, b) => String(a.dataInicio).localeCompare(String(b.dataInicio)));
-  const totalProvas = provasCiclo.length || null;
+  const totalProvas = provasCiclo.length || (S.calendario || [])
+    .filter(x => String(x.ciclo) === String(cicloOk)).length || null;
   const pctProvas = totalProvas ? Math.round(realizadas.length / totalProvas * 100) : 0;
 
-  /* ---------- credenciadoras: agenda oficial + provas cadastradas ---------- */
+  /* ---------- credenciadoras futuras ---------- */
   const agenda = (S.calendario || [])
     .filter(x => String(x.ciclo) === String(cicloOk))
-    .map(x => ({ cidade: x.cidade || '', uf: x.uf || '', data: x.data, fonte: 'calendario' }));
+    .map(x => ({ cidade: x.cidade || '', uf: x.uf || '', data: x.data }));
   const crenc = [...provasCiclo.map(e => ({
-      cidade: e.cidade || e.local || '', uf: e.uf || '', data: e.dataInicio, fonte: 'evento'
+      cidade: e.cidade || e.local || '', uf: e.uf || '', data: e.dataInicio
     })), ...agenda]
     .filter(x => x.data)
     .sort((a, b) => String(a.data).localeCompare(String(b.data)));
-  const crencFuturas = crenc.filter(x => String(x.data) >= hoje).slice(0, 3);
+  const vistos = new Set();
+  const crencFuturas = crenc
+    .filter(x => String(x.data) >= hoje)
+    .filter(x => {
+      const k = norm(x.cidade + '|' + x.data);
+      if (vistos.has(k)) return false;
+      vistos.add(k); return true;
+    })
+    .slice(0, 3);
 
-  /* ---------- últimas provas: os eventos mais recentes já publicados ---------- */
-  /* "prova realizada" = competição com resultado publicado. A publicação de
-     um ranking não é prova: antes ela entrava aqui e a lista mostrava
-     "Ranking oficial Ciclo 2027" como se fosse um evento de pista. */
+  /* ---------- últimas provas com resultado ---------- */
   const temResultado = new Set((S.inscricoes || []).map(i => i.eventoId));
   const ultimas = (S.eventos || [])
     .filter(e => e.dataInicio && String(e.dataInicio) <= hoje)
-    .filter(e => e.tipo === 'final' || e.tipo === 'credenciadora')
-    .filter(e => e.tipo === 'final' || temResultado.has(e.id))
+    .filter(e => e.tipo === 'final' || (e.tipo === 'credenciadora' && temResultado.has(e.id)))
     .sort((a, b) => String(b.dataInicio).localeCompare(String(a.dataInicio)))
     .slice(0, 3);
 
-  /* ---------- categorias mostradas no ranking da home ---------- */
-  /* categoria padrão: a primeira que TEM resultado no ciclo. Antes era a
-     primeira da lista fixa, e no ciclo 2027 a home abria em "Sem resultado". */
+  /* ---------- categoria padrão: a primeira que tem gente ---------- */
   const catComGente = CATEGORIAS.find(cat =>
     (Motor.ranking({ ciclo: cicloOk, categoriaId: cat.id }).linhas || []).length) || CATEGORIAS[0] || {};
   const catSel = r.params.categoria || catComGente.id;
-  const catObj = CATEGORIAS.find(x => x.id === catSel) || CATEGORIAS[0] || {};
+  const catObj = CATEGORIAS.find(x => x.id === catSel) || catComGente;
   const rkCat = Motor.ranking({ ciclo: cicloOk, categoriaId: catObj.id }).linhas || [];
   const top3 = rkCat.slice(0, 3);
   const hcat = rkCat.filter(l => l.habilitado).length;
 
   const ic = {
-    gente: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M16 19v-1.5a3.5 3.5 0 0 0-3.5-3.5h-5A3.5 3.5 0 0 0 4 17.5V19"/><circle cx="10" cy="7.5" r="3.2"/><path d="M20 19v-1.2a3.4 3.4 0 0 0-2.6-3.3"/><path d="M15.6 4.6a3.2 3.2 0 0 1 0 5.8"/></svg>`,
-    cavalo: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20v-4.6c0-1.4.6-2.7 1.7-3.6L9.6 8.6l-1-3.1 2.2 1.5 2.6-.8 1.4 2.6 3.2 1.2c1.3.5 2.1 1.7 2.1 3.1V20"/><path d="M9.6 15.4h4.2"/><path d="M15.6 20v-2.4"/></svg>`,
-    bandeira: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M5 21V4"/><path d="M5 5.2h9.6l-1.3 2.6 1.3 2.6H5"/><path d="M5 10.4h12.4l-1.4 2.7 1.4 2.7H5"/></svg>`,
-    camadas: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3 8 4.5-8 4.5-8-4.5L12 3Z"/><path d="m4 12 8 4.5 8-4.5"/><path d="m4 16.5 8 4.5 8-4.5"/></svg>`,
-    trofeu: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M7.5 4h9v5a4.5 4.5 0 0 1-9 0V4Z"/><path d="M7.5 5.5H5a2.4 2.4 0 0 0 2.4 2.4"/><path d="M16.5 5.5H19a2.4 2.4 0 0 1-2.4 2.4"/><path d="M12 13.5V17"/><path d="M8.6 20h6.8"/><path d="M9.5 20c0-1.6 1.1-3 2.5-3s2.5 1.4 2.5 3"/></svg>`,
-    calendario: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="5" width="17" height="15.5" rx="2.6"/><path d="M3.5 9.6h17"/><path d="M8 3.5V6M16 3.5V6"/></svg>`,
-    grafico: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20V10M9.3 20V4M14.7 20v-7M20 20V7"/></svg>`,
-    check: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m4.5 12.5 5 5 10-11"/></svg>`,
-    lupa: `<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M16.5 16.5 21 21"/></svg>`,
-    seta: `<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h13"/><path d="m12.5 6 6 6-6 6"/></svg>`
+    lupa: `<svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M16.5 16.5 21 21"/></svg>`,
+    sino: `<svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8.5a6 6 0 1 0-12 0c0 4.2-1.5 5.5-1.5 5.5h15S18 12.7 18 8.5Z"/><path d="M10.3 17.5a2 2 0 0 0 3.4 0"/></svg>`,
+    trofeu: `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M7.5 4h9v5a4.5 4.5 0 0 1-9 0V4Z"/><path d="M7.5 5.5H5a2.4 2.4 0 0 0 2.4 2.4"/><path d="M16.5 5.5H19a2.4 2.4 0 0 1-2.4 2.4"/><path d="M12 13.5V17"/><path d="M8.6 20h6.8"/></svg>`,
+    calend: `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="5" width="17" height="15.5" rx="2.6"/><path d="M3.5 9.6h17"/><path d="M8 3.5V6M16 3.5V6"/></svg>`,
+    check: `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m4.5 12.5 5 5 10-11"/></svg>`,
+    seta: `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h13"/><path d="m12.5 6 6 6-6 6"/></svg>`,
+    baixo: `<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>`
   };
 
-  const numCard = (ico, valor, rot) => `<div class="num-card">
-    <span class="nc-ico">${ico}</span>
-    <div>
-      <div class="nc-v">${valor}</div>
-      <div class="nc-r">${esc(rot)}</div>
-    </div>
-  </div>`;
-
   el.innerHTML = `
-  <!-- 1. cabeçalho escuro com fotografia e marca -->
+  <!-- 1. cabeçalho da referência: marca + barras + foto + ações -->
   <section class="cab-hero">
     <div class="cab-foto" role="img" aria-label="Conjunto em prova do Freio do Proprietário"${typeof FOTO_HERO === 'string' ? ` style="background-image:url(${FOTO_HERO})"` : ''}></div>
     <div class="cab-veu"></div>
     <div class="cab-in">
-      <div class="cab-marca">
-        <img src="${LOGO_FP}" alt="FP — Freio do Proprietário">
-        <span class="cm-vbar"></span>
-        <span class="cm-txt">
-          <span class="cm-nome">Freio do Proprietário</span>
-          <span class="cm-sub">Portal da modalidade</span>
-        </span>
+      <div class="cab-topo">
+        <div class="cab-marca">
+          <img src="${LOGO_FP}" alt="FP">
+          <span class="cm-txt">
+            <span class="cm-nome">Freio do Proprietário</span>
+            <span class="cm-barras"><i></i><i></i></span>
+          </span>
+        </div>
+        <div class="cab-acoes">
+          <button type="button" class="cab-ic" id="btnBuscaCab" aria-label="Buscar">${ic.lupa}</button>
+          <a class="cab-ic" href="#/noticias" aria-label="Notícias">${ic.sino}</a>
+        </div>
       </div>
-      <h1 class="cab-tit">Cada ponto conta.<br><em>Cada conjunto deixa história.</em></h1>
-      <p class="cab-sub">Rankings oficiais, provas, resultados e a ficha de cada cavalo e ginete do Cavalo Crioulo.</p>
-      <div class="cab-busca">
-        ${ic.lupa}
+      <div class="cab-busca" id="caixaBusca" hidden>
         <input id="buscaHero" type="search" placeholder="Cavalo, ginete ou cidade…" aria-label="Busca no portal">
       </div>
     </div>
   </section>
 
-  <!-- 2. temporada -->
+  <!-- 2. temporada: só o seletor -->
   <div class="temp-linha">
     <span class="temp-rot">Temporada</span>
     <span class="temp-ano">${esc(cicloOk)}</span>
-    <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
-    <span class="chips" style="margin-left:auto">
+    ${ic.baixo}
+    <span class="chips temp-chips">
       ${disp.map(x => `<a class="chip ${x.id === cicloOk ? 'on' : ''}" href="#/inicio?ciclo=${x.id}${catSel ? '&categoria=' + catSel : ''}">${esc(x.id)}</a>`).join('')}
       ${S.ciclos.filter(x => x.disponivel === false).map(x => `<span class="chip off" title="Ranking ainda não publicado">${esc(x.id)}</span>`).join('')}
     </span>
   </div>
 
-  <!-- 3. números -->
-  <div class="g-num">
-    ${numCard(ic.gente, num(nGinetes), 'Competidores')}
-    ${numCard(ic.cavalo, num(nCavalos), 'Cavalos')}
-    ${numCard(ic.bandeira, totalProvas ? num(totalProvas) : '—', 'Provas')}
-    ${numCard(ic.camadas, num(CATEGORIAS.length), 'Categorias')}
-  </div>
-
-  <!-- 4. ranking por categoria -->
+  <!-- 3. ranking por categoria -->
   <section class="sec">
     <div class="sec-cab">
       <span class="sec-ico">${ic.trofeu}</span>
       <h2>Ranking por categoria</h2>
       <a class="sec-ver" href="#/rankings?ciclo=${cicloOk}&categoria=${catObj.id}">Ver ranking completo ${ic.seta}</a>
     </div>
-    <div class="chips" style="margin-bottom:12px">
+    <div class="chips" style="margin-bottom:11px">
       ${CATEGORIAS.map(cat => `<a class="chip ${cat.id === catObj.id ? 'on' : ''}"
          href="#/inicio?ciclo=${cicloOk}&categoria=${cat.id}">${esc(cat.nome)}</a>`).join('')}
     </div>
-    <div class="card" style="padding:0;overflow:hidden">
+    <div class="card rk-bloco">
       ${top3.length ? top3.map(l => `<a class="rk" href="#/conjunto/${l.gineteId}/${l.cavaloId}/${catObj.id}?ciclo=${cicloOk}">
-        <span class="p${l.posicao === 1 ? ' primeiro' : ''}">${l.posicao}º</span>
+        <span class="p p${l.posicao}">${l.posicao}º</span>
         <span class="quem">
           <b>${esc(nomeCavalo(l.cavaloId))}</b>
           <span>${esc(nomeGinete(l.gineteId))}</span>
         </span>
         <span class="n">${num(l.melhorNota, 3)}</span>
-        <span class="selo ${l.habilitado ? 'selo-verde' : 'selo-cinza'}">${l.habilitado ? 'Habilitado' : num(l.pontos, 0) + ' pts'}</span>
+        ${l.habilitado
+          ? `<span class="selo selo-verde">Habilitado</span>`
+          : `<span class="selo selo-cinza">${num(l.pontos, 0)} pts</span>`}
       </a>`).join('') : `<div class="mini fraco" style="padding:16px">Sem resultado publicado nesta categoria.</div>`}
       <a class="cc-link" href="#/rankings?ciclo=${cicloOk}&categoria=${catObj.id}">
-        <span>${hcat} de ${rkCat.length} habilitados · ${esc(catObj.idade || '')}</span>
-        <span class="seta">Ver ranking completo →</span>
+        <span>${hcat} de ${rkCat.length} habilitados</span>
+        <span class="seta">Ver todos ${ic.seta}</span>
       </a>
     </div>
   </section>
 
-  <!-- 5. próximas credenciadoras -->
+  <div class="home-grade">
+  <!-- 4. próximas credenciadoras -->
   ${crencFuturas.length ? `<section class="sec">
     <div class="sec-cab">
-      <span class="sec-ico">${ic.calendario}</span>
+      <span class="sec-ico">${ic.calend}</span>
       <h2>Próximas credenciadoras</h2>
       <a class="sec-ver" href="#/credenciadoras?ciclo=${cicloOk}">Ver agenda ${ic.seta}</a>
     </div>
-    <div class="card" style="padding:0;overflow:hidden">
-      ${crencFuturas.map((x, i) => `<a class="cred-item ${i === 0 ? 'destaque' : ''}" href="#/credenciadoras?ciclo=${cicloOk}">
-        <span class="cred-data">
-          <b>${esc(String(x.data).slice(8, 10))}</b>
-          <span>${esc(mesCurto(x.data))}</span>
-        </span>
-        <span style="min-width:0;flex:1">
-          <span class="cred-cidade">${esc(x.cidade)}${x.uf ? '/' + esc(x.uf) : ''}</span>
-        </span>
-        ${i === 0 ? '<span class="ag-selo">Próxima</span>' : ''}
+    <div class="card rk-bloco">
+      ${crencFuturas.map((x, i) => `<a class="cred-item" href="#/credenciadoras?ciclo=${cicloOk}">
+        <span class="cred-data"><b>${esc(String(x.data).slice(8, 10))}</b><span>${esc(mesCurto(x.data))}</span></span>
+        <span class="cred-cidade">${esc(x.cidade)}${x.uf ? '/' + esc(x.uf) : ''}</span>
+        ${i === 0 ? '<span class="cred-selo">Próxima</span>' : ''}
+        <span class="cred-seta">${ic.seta}</span>
       </a>`).join('')}
     </div>
   </section>` : ''}
 
-  <!-- 6. progresso da temporada -->
+  <!-- 5. progresso da temporada -->
   ${totalProvas ? `<section class="sec">
     <div class="sec-cab">
-      <span class="sec-ico">${ic.grafico}</span>
+      <span class="sec-ico">${ic.calend}</span>
       <h2>Temporada ${esc(cicloOk)}</h2>
     </div>
     <div class="card temp-card">
       <div class="temp-donut">
-        <svg width="104" height="104" viewBox="0 0 104 104" aria-hidden="true">
-          <circle cx="52" cy="52" r="44" fill="none" stroke="#eef0f6" stroke-width="9"/>
-          <circle cx="52" cy="52" r="44" fill="none" stroke="#0042fe" stroke-width="9"
+        <svg width="112" height="112" viewBox="0 0 112 112" aria-hidden="true">
+          <circle cx="56" cy="56" r="47" fill="none" stroke="#eef0f6" stroke-width="10"/>
+          <circle cx="56" cy="56" r="47" fill="none" stroke="#0042fe" stroke-width="10"
             stroke-linecap="round"
-            stroke-dasharray="${(2 * Math.PI * 44).toFixed(1)}"
-            stroke-dashoffset="${(2 * Math.PI * 44 * (1 - pctProvas / 100)).toFixed(1)}"/>
+            stroke-dasharray="${(2 * Math.PI * 47).toFixed(1)}"
+            stroke-dashoffset="${(2 * Math.PI * 47 * (1 - pctProvas / 100)).toFixed(1)}"/>
         </svg>
-        <span class="td-centro">
-          <span class="td-n">${pctProvas}%</span>
-          <span class="td-r">Realizadas</span>
-        </span>
+        <span class="td-centro"><span class="td-n">${pctProvas}%</span></span>
       </div>
       <div class="temp-dados">
-        <div class="td-linha"><b>${realizadas.length} de ${totalProvas}</b><span>provas realizadas</span></div>
-        <div class="td-linha"><b>${proximas.length}</b><span>restantes</span></div>
-        <div class="td-linha"><b>${totalProvas}</b><span>total da temporada</span></div>
+        <div class="td-principal">${realizadas.length} de ${totalProvas} provas</div>
+        <div class="td-linhas">
+          <span class="td-par"><i class="dot-azul"></i>${pctProvas}% realizadas</span>
+          <span class="td-par"><i class="dot-cinza"></i>${Math.max(totalProvas - realizadas.length, 0)} restantes</span>
+        </div>
       </div>
     </div>
   </section>` : ''}
+  </div>
 
-  <!-- 7. últimas provas -->
+  <!-- 6. últimas provas -->
   ${ultimas.length ? `<section class="sec">
     <div class="sec-cab">
       <span class="sec-ico">${ic.trofeu}</span>
       <h2>Últimas provas realizadas</h2>
       <a class="sec-ver" href="#/provas">Ver todas ${ic.seta}</a>
     </div>
-    <div class="card" style="padding:0;overflow:hidden">
+    <div class="card rk-bloco">
       ${ultimas.map(e => {
         const oficial = String(e.selo || e.status || '') === 'oficial';
-        const rot = oficial ? 'Oficial' : 'Transcrito';
         const data = e.dataFim && e.dataFim !== e.dataInicio
           ? `${dataBR(e.dataInicio)} a ${dataBR(e.dataFim)}`
           : dataBR(e.dataInicio);
@@ -3405,21 +3403,20 @@ function pgInicio(el, r) {
             <span class="prova-nome">${esc(e.nome)}</span>
             <span class="prova-meta">${esc([e.cidade, e.uf].filter(Boolean).join('/'))}${(e.cidade || e.uf) ? ' · ' : ''}${esc(data)}</span>
           </span>
-          <span class="prova-selo ${oficial ? '' : 't-transcrito'}">${rot}</span>
+          <span class="prova-selo ${oficial ? '' : 't-transcrito'}">${oficial ? 'Oficial' : 'Transcrito'}</span>
           <span class="prova-seta">${ic.seta}</span>
         </a>`;
       }).join('')}
     </div>
-  </section>` : ''}
+  </section>` : ''}`;
 
-  <!-- 9. números do ciclo -->
-  <div class="faixa-info faixa-fim">
-    <span><b>${num(conteudo.length)}</b> conjuntos · </span>
-    <span><b>${num(hab)}</b> habilitados · </span>
-    <span><b>${num(nCavalos)}</b> cavalos · </span>
-    <span><b>${num(nGinetes)}</b> ginetes no ciclo ${esc(cicloOk)}</span>
-  </div>`;
-
+  /* busca só aparece ao tocar na lupa, como na referência */
+  const bb = $('#btnBuscaCab');
+  const cx = $('#caixaBusca');
+  if (bb && cx) bb.onclick = () => {
+    cx.hidden = !cx.hidden;
+    if (!cx.hidden) { const i = $('#buscaHero'); if (i) i.focus(); }
+  };
   const bh = $('#buscaHero');
   if (bh) bh.onkeydown = (e) => {
     if (e.key === 'Enter' && bh.value.trim()) {
@@ -11576,98 +11573,96 @@ nav.menu .mn-login:hover{background:#fff;color:var(--marinho);border-color:#fff}
   padding:7px 13px;letter-spacing:0;text-transform:none;
 }
 
-/* publicidade de topo não entra na home: o cabeçalho escuro já ocupa a dobra */
-body.na-home .banner-topo{display:none}
+/* publicidade de topo não entra na home: o cabeçalho já ocupa a dobra */
+body.na-home .banner-topo,body.na-home .banner-rodape{display:none}
 
-/* na home a marca vive no cabeçalho grande (não repete na barra) */
-body.na-home header.topo .marca{display:none}
-body.na-home .topo-in{gap:12px}
-body.na-home header.topo{background:transparent;position:absolute;left:0;right:0;z-index:45}
-body.na-home .topo-in{justify-content:flex-end}
+/* na home a barra do topo sai inteira: a marca e as ações vivem dentro
+   do cabeçalho escuro, como na referência (sem "Menu" duplicado) */
+body.na-home header.topo{display:none}
 body.na-home main{padding-top:0}
+body.na-home .cab-hero{padding-top:env(safe-area-inset-top)}
 
 /* ================================ 4. CABEÇALHO FOTO ==================== */
-/* A faixa escura com fotografia: sangra na largura e cola no topo.
-   Aqui vive a marca, o título do portal e a busca — como na referência. */
+/* Estrutura da referência: marca no topo esquerdo com as duas barras
+   (ouro + azul), lupa e sino à direita, fotografia sangrando e cortada
+   na base. Sem título, sem texto de apoio, sem busca aberta. */
 .cab-hero{
   position:relative;isolation:isolate;overflow:hidden;
-  margin:0 calc(50% - 50vw) 0;
-  padding:0;
+  margin:0 calc(50% - 50vw);
   background:var(--marinho);
   color:#fff;
+  min-height:196px;
 }
 .cab-hero .cab-foto{
   position:absolute;inset:0;z-index:0;
-  background-size:cover;background-position:center 34%;
-  opacity:.62;filter:saturate(.9) contrast(1.02);
+  background-size:cover;background-position:center 30%;
+  opacity:.95;
 }
 .cab-hero .cab-veu{
   position:absolute;inset:0;z-index:1;
   background:
-    linear-gradient(180deg,rgba(16,26,43,.86) 0%,rgba(16,26,43,.52) 34%,
-      rgba(16,26,43,.72) 72%,rgba(16,26,43,.94) 100%),
-    linear-gradient(90deg,rgba(16,26,43,.72),transparent 62%);
+    linear-gradient(180deg,rgba(16,26,43,.92) 0%,rgba(16,26,43,.55) 30%,
+      rgba(16,26,43,.10) 62%,rgba(16,26,43,.55) 100%),
+    linear-gradient(90deg,rgba(16,26,43,.66) 0%,rgba(16,26,43,.10) 58%);
 }
 .cab-hero .cab-in{
   position:relative;z-index:2;
-  max-width:1120px;margin:0 auto;padding:26px 16px 22px;
+  max-width:1120px;margin:0 auto;
+  padding:0 14px 30px;
 }
-/* a fileira da marca dentro do cabeçalho */
-.cab-marca{
-  display:flex;align-items:center;gap:11px;margin-bottom:22px;
+.cab-topo{
+  display:flex;align-items:flex-start;gap:12px;
+  padding:14px 0 0;
 }
-.cab-marca img{height:40px;width:auto;display:block;filter:drop-shadow(0 1px 6px rgba(0,0,0,.45))}
-.cab-marca .cm-txt{display:flex;flex-direction:column;line-height:1.1;min-width:0}
+.cab-marca{display:flex;align-items:center;gap:9px;min-width:0}
+.cab-marca img{
+  height:34px;width:auto;display:block;
+  filter:drop-shadow(0 1px 5px rgba(0,0,0,.5));
+}
+.cab-marca .cm-txt{display:flex;flex-direction:column;gap:5px;min-width:0}
 .cab-marca .cm-nome{
-  font-size:15px;font-weight:800;text-transform:uppercase;letter-spacing:.02em;color:#fff;
-  white-space:nowrap;
+  font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:.1em;
+  color:#fff;white-space:nowrap;
 }
-.cab-marca .cm-sub{
-  font-size:8.5px;font-weight:600;letter-spacing:.18em;text-transform:uppercase;
-  color:rgba(255,255,255,.6);margin-top:3px;
+/* as duas barras da marca: ouro e azul */
+.cab-marca .cm-barras{display:flex;gap:0;height:2.5px;width:100%;min-width:120px;max-width:160px}
+.cab-marca .cm-barras i{display:block;height:3px;border-radius:1px}
+.cab-marca .cm-barras i:first-child{background:var(--ouro);width:36%}
+.cab-marca .cm-barras i:last-child{background:var(--azul);width:62%}
+.cab-acoes{display:flex;align-items:center;gap:6px;margin-left:auto;flex:0 0 auto}
+.cab-ic{
+  width:34px;height:34px;border-radius:50%;display:grid;place-items:center;
+  background:none;border:0;color:#fff;cursor:pointer;
+  transition:background var(--trans);
+  -webkit-tap-highlight-color:transparent;
 }
-.cab-marca .cm-vbar{
-  width:1px;height:30px;background:rgba(255,255,255,.24);margin:0 3px 0 1px;
-}
-.cab-hero h1.cab-tit{
-  color:#fff;font-size:clamp(23px,3.4vw,34px);letter-spacing:-.028em;
-  font-weight:800;margin:0 0 8px;max-width:24ch;line-height:1.08;
-}
-.cab-hero h1.cab-tit em{
-  font-style:normal;color:var(--ouro-claro);font-weight:800;
-}
-.cab-hero .cab-sub{
-  color:rgba(255,255,255,.72);font-size:13.5px;line-height:1.55;
-  margin:0;max-width:48ch;
-}
-/* a barra de busca da referência */
+.cab-ic:hover{background:rgba(255,255,255,.14)}
 .cab-busca{
-  display:flex;align-items:center;gap:9px;
-  margin-top:18px;max-width:460px;height:44px;padding:0 14px;
-  background:rgba(255,255,255,.14);border:1px solid rgba(255,255,255,.22);
+  display:flex;align-items:center;height:42px;padding:0 13px;margin-top:12px;
+  background:rgba(255,255,255,.16);border:1px solid rgba(255,255,255,.26);
   border-radius:var(--raio);backdrop-filter:blur(8px);
-  transition:background var(--trans),border-color var(--trans);
 }
-.cab-busca:focus-within{background:rgba(255,255,255,.22);border-color:rgba(255,255,255,.5)}
-.cab-busca svg{color:#fff;opacity:.8;flex:0 0 auto}
+.cab-busca[hidden]{display:none}
 .cab-busca input{
   flex:1;min-width:0;background:none;border:0;outline:0;color:#fff;
   font-size:14px;font-family:var(--sans);
 }
-.cab-busca input::placeholder{color:rgba(255,255,255,.6)}
+.cab-busca input::placeholder{color:rgba(255,255,255,.62)}
 
 /* ================================ 5. TEMPORADA ========================= */
 .temp-linha{
-  display:flex;align-items:center;gap:10px;
-  margin:20px 0 14px;flex-wrap:wrap;
+  display:flex;align-items:center;gap:7px;
+  margin:16px 0 16px;flex-wrap:nowrap;
 }
 .temp-linha .temp-rot{
   font-size:10.5px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;
   color:var(--texto-fraco);
 }
 .temp-linha .temp-ano{
-  font-size:20px;font-weight:800;letter-spacing:-.03em;color:var(--texto);
+  font-size:19px;font-weight:800;letter-spacing:-.03em;color:var(--texto);
 }
+.temp-linha .temp-chips{margin-left:auto;flex-wrap:nowrap}
+.temp-linha .temp-chips .chip{padding:5px 10px;font-size:11.5px}
 .temp-linha svg{color:var(--texto-fraco)}
 
 /* ================================ 6. CARTÕES DE NÚMERO ================= */
@@ -12151,6 +12146,127 @@ table.tabela tbody tr:nth-child(1) td:first-child{font-weight:800;color:var(--az
 .pag-n:hover{border-color:#c9d0e0;color:var(--texto)}
 .pag-n.on,.pag-n.atual{background:var(--azul);border-color:var(--azul);color:#fff;font-weight:700}
 
+/* ===================== 24b. HOME NA REFERÊNCIA ========================= */
+/* cartões que embrulham listas: sem padding, itens colados */
+.rk-bloco{padding:0;overflow:hidden}
+.rk-bloco .card,.rk-bloco .tabela-wrap{box-shadow:none;border:0}
+
+/* posições: 1º ouro, 2º prata, 3º bronze — como no leaderboard da referência */
+.rk .p{
+  width:27px;height:27px;border-radius:8px;font-size:11.5px;
+  background:#eef0f6;color:#5a6478;font-weight:800;
+}
+.rk .p.p1{background:var(--ouro);color:#3d2c06}
+.rk .p.p2{background:#c9cfdb;color:#2b3344}
+.rk .p.p3{background:#e2c3a3;color:#54371a}
+
+/* selo verde de habilitado: check + texto, como na referência */
+.selo-verde{
+  background:var(--verde-claro);color:var(--verde);font-weight:700;
+  font-size:10px;padding:4px 8px;border-radius:7px;
+}
+.selo-verde::before{content:"✓";font-size:9px;font-weight:900;margin-right:1px}
+
+/* credenciadoras: data em bloco azul claro, cidade, selo "Próxima" */
+.cred-item{
+  display:flex;align-items:center;gap:11px;padding:11px 14px;
+  border-bottom:1px solid var(--linha-2);transition:background var(--trans);
+  text-decoration:none;color:inherit;
+}
+.cred-item:last-child{border-bottom:0}
+.cred-item:hover{background:var(--papel-2);text-decoration:none}
+.cred-data{
+  min-width:46px;padding:6px 4px;border-radius:8px;background:var(--azul-claro);
+  display:flex;flex-direction:column;align-items:center;justify-content:center;
+  flex:0 0 auto;border:0;
+}
+.cred-data b{font-size:15px;font-weight:800;color:var(--azul);line-height:1;
+  letter-spacing:-.03em}
+.cred-data span{font-size:8.5px;font-weight:700;text-transform:uppercase;
+  letter-spacing:.05em;color:var(--azul);opacity:.8;margin-top:2px}
+.cred-cidade{
+  font-size:13.5px;font-weight:700;letter-spacing:-.01em;color:var(--texto);
+  flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+}
+.cred-selo{
+  background:var(--azul-claro);color:var(--azul);font-size:9px;font-weight:800;
+  text-transform:uppercase;letter-spacing:.04em;padding:3px 8px;border-radius:6px;
+  flex:0 0 auto;
+}
+.cred-seta{color:var(--texto-fraco);flex:0 0 auto;display:grid;place-items:center}
+
+/* temporada: anel + "24 de 32 provas" + pares com bolinha */
+.temp-card{padding:16px;display:flex;align-items:center;gap:16px}
+.temp-donut{position:relative;width:112px;height:112px;flex:0 0 auto}
+.temp-donut svg{transform:rotate(-90deg);display:block}
+.temp-donut .td-centro{
+  position:absolute;inset:0;display:grid;place-items:center;
+}
+.temp-donut .td-n{font-size:20px;font-weight:800;letter-spacing:-.04em;color:var(--texto)}
+.temp-dados{display:flex;flex-direction:column;gap:9px;min-width:0;flex:1}
+.temp-dados .td-principal{
+  font-size:14.5px;font-weight:800;letter-spacing:-.02em;color:var(--texto);
+}
+.temp-dados .td-linhas{display:flex;flex-direction:column;gap:6px}
+.temp-dados .td-par{
+  display:flex;align-items:center;gap:7px;font-size:12.5px;color:var(--texto-medio);
+  font-weight:500;
+}
+.temp-dados .td-par i{width:7px;height:7px;border-radius:50%;flex:0 0 auto}
+.temp-dados .dot-azul{background:var(--azul)}
+.temp-dados .dot-cinza{background:#cfd5e0}
+
+/* últimas provas: check verde + nome + selo + seta */
+.prova-item{
+  display:flex;align-items:center;gap:11px;padding:11px 14px;
+  border-bottom:1px solid var(--linha-2);transition:background var(--trans);
+  text-decoration:none;color:inherit;
+}
+.prova-item:last-child{border-bottom:0}
+.prova-item:hover{background:var(--papel-2);text-decoration:none}
+.prova-ico{
+  width:26px;height:26px;border-radius:50%;display:grid;place-items:center;
+  background:var(--verde-claro);color:var(--verde);flex:0 0 auto;
+}
+.prova-txt{min-width:0;flex:1;display:flex;flex-direction:column;gap:1px}
+.prova-nome{
+  font-size:13.5px;font-weight:700;letter-spacing:-.012em;color:var(--texto);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+}
+.prova-meta{font-size:11px;color:var(--texto-fraco);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.prova-selo{
+  border-radius:6px;font-size:8.5px;font-weight:800;padding:3px 7px;
+  letter-spacing:.04em;text-transform:uppercase;flex:0 0 auto;
+  background:var(--azul-claro);color:var(--azul);
+}
+.prova-selo.t-transcrito{background:var(--verde-claro);color:var(--verde)}
+.prova-seta{color:var(--texto-fraco);flex:0 0 auto;display:grid;place-items:center}
+
+/* cabeçalho de seção: ícone azul, título e link à direita */
+.sec-cab .sec-ico{
+  width:24px;height:24px;border-radius:7px;background:transparent;color:var(--azul);
+}
+.sec-cab .sec-ico svg{width:17px;height:17px}
+.sec-cab h2{font-size:16px}
+.sec-cab .sec-ver{font-size:12px;font-weight:600}
+
+@media (max-width:640px){
+  .cab-hero{min-height:172px}
+  .cab-marca .cm-nome{font-size:10px;letter-spacing:.08em}
+  .cab-marca .cm-barras{max-width:118px}
+  .cab-marca img{height:30px}
+  .temp-linha{gap:6px}
+  .temp-linha .temp-ano{font-size:17px}
+  .temp-linha .temp-chips .chip{padding:4px 9px;font-size:11px}
+  .temp-card{gap:12px;padding:14px}
+  .temp-donut{width:92px;height:92px}
+  .temp-donut svg{width:92px;height:92px}
+  .temp-donut .td-n{font-size:17px}
+  .rk .p{width:25px;height:25px;font-size:11px}
+  .prova-item,.cred-item{padding:10px 12px;gap:9px}
+}
+
 /* ================================ 25. FORMULÁRIOS ====================== */
 .campo label,.fc-rot,.ia-rot{
   font-size:9.5px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;
@@ -12291,9 +12407,18 @@ main>.wrap>*:nth-child(n+4){animation-delay:.08s}
   table.tabela th{padding:8px}
   table.tabela td{padding:8px}
 }
+/* desktop: duas colunas como a referência (credenciadoras | temporada) */
+@media (min-width:900px){
+  .cab-hero{min-height:200px}
+  .cab-hero .cab-in{padding-bottom:26px}
+  .home-grade{
+    display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);
+    gap:16px;align-items:start;
+  }
+  .home-grade > .sec{margin-bottom:0}
+}
 @media (min-width:1040px){
-  .cab-hero .cab-in{padding:34px 16px 30px}
-  .cab-hero h1.cab-tit{font-size:36px}
+  .cab-hero .cab-in{padding-bottom:30px}
 }
 `;
 
