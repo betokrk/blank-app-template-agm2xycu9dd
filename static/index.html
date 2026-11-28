@@ -3095,7 +3095,7 @@ function rodapeHTML() {
         <h4>Privacidade</h4>
         <p>Contato de anunciante protegido. Dados pessoais mínimos. Política de correção e exclusão na área do usuário.</p>
         <p class="mini">Ciclo ${esc(S.cicloAtivo)}${dataCarga() ? ' · dados de ' + dataCarga() : ''}</p>
-        <p class="mini fraco" title="Versão do site">versão 2026-11-28 16:00 · a67116e</p>
+        <p class="mini fraco" title="Versão do site">versão 2026-11-28 19:17 · 9093698</p>
       </div>
     </div>
   </div></footer>`;
@@ -3725,6 +3725,7 @@ function pgProvas(el, r) {
     <h1>Calendário e provas</h1>
     <p>Credenciadoras e finais por ciclo, com cidade, núcleo promotor, categorias disputadas, jurados por etapa e documentos de origem.</p>
   </div>
+  ${blocoMapa(ciclo || S.cicloAtivo)}
   <div class="card">
     <div class="filtros" style="margin-top:0">
       <div class="campo"><label>Ciclo</label><select id="fCiclo">
@@ -3745,6 +3746,7 @@ function pgProvas(el, r) {
     ${passadas.length ? `<h3 class="mt">Provas realizadas <span class="mini fraco">(${passadas.length})</span></h3>
       <div class="grid g3">${passadas.map(cartaoProva).join('')}</div>` : ''}
   </div>`;
+  if (typeof ligarMapa === 'function') ligarMapa();
   ['fCiclo', 'fUf', 'fTipo'].forEach(id => {
     $('#' + id).onchange = () => {
       const p = new URLSearchParams();
@@ -6199,6 +6201,353 @@ function somaDia(iso) {
   const d = new Date(String(iso) + 'T00:00:00');
   d.setDate(d.getDate() + 1);
   return d.toISOString().slice(0, 10);
+}
+
+
+/* =====================================================================
+   MAPA DAS CREDENCIADORAS — SVG interativo, sem biblioteca externa
+
+   Por que SVG desenhado à mão e não Leaflet/Google: o portal abre em
+   file:// e dentro do visualizador do Maestro, onde CDN e tile externo
+   não carregam (e o mapa precisa funcionar offline). A malha dos estados
+   vem do IBGE, simplificada; as coordenadas das cidades, também do IBGE.
+
+   Regra de interação pedida pelo dono:
+     · prova JÁ REALIZADA  → pino cheio, clicável, abre a prova
+     · prova QUE VAI ACONTECER → pino vazado, sem link (só o rótulo)
+
+   Nada aqui calcula resultado: só posiciona o que já existe em S.eventos
+   e em S.calendario.
+   ===================================================================== */
+
+const GEO_ESTADOS = {"RS":[[[-53.947,-31.955],[-53.833,-32.055],[-53.744,-32.115],[-53.678,-32.259],[-53.584,-32.451],[-53.388,-32.587],[-53.237,-32.63],[-53.063,-32.618],[-52.968,-32.49],[-52.724,-32.382],[-52.778,-32.252],[-52.675,-32.164],[-52.639,-32.393],[-52.688,-32.758],[-52.908,-32.888],[-53.07,-32.834],[-53.174,-33.004],[-53.432,-33.162],[-53.438,-33.516],[-53.534,-33.651],[-53.37,-33.744],[-52.777,-33.283],[-52.464,-32.788],[-52.293,-32.338],[-52.099,-32.083],[-52.196,-32.028],[-52.228,-32.036],[-52.177,-31.907],[-52.152,-31.699],[-52.018,-31.548],[-51.919,-31.311],[-51.757,-31.286],[-51.629,-31.153],[-51.483,-31.031],[-51.39,-30.88],[-51.335,-30.634],[-51.302,-30.634],[-51.198,-30.408],[-51.178,-30.386],[-51.299,-30.241],[-51.272,-30.039],[-51.228,-30.177],[-51.023,-30.284],[-50.93,-30.436],[-50.797,-30.338],[-50.659,-30.2],[-50.543,-30.252],[-50.574,-30.482],[-50.597,-30.391],[-50.73,-30.368],[-50.69,-30.707],[-50.882,-30.892],[-50.955,-31.003],[-51.177,-31.08],[-51.179,-31.365],[-51.399,-31.52],[-51.498,-31.583],[-51.735,-31.789],[-51.923,-31.863],[-52.079,-31.869],[-52.039,-32.03],[-51.921,-31.988],[-51.502,-31.743],[-51.04,-31.36],[-50.668,-30.963],[-50.334,-30.501],[-50.17,-30.097],[-50.018,-29.773],[-49.713,-29.326],[-49.857,-29.233],[-50.115,-29.262],[-50.145,-29.27],[-49.958,-29.068],[-49.951,-28.893],[-49.84,-28.713],[-49.703,-28.629],[-49.791,-28.496],[-49.971,-28.44],[-50.147,-28.45],[-50.34,-28.441],[-50.532,-28.408],[-50.665,-28.313],[-50.794,-28.139],[-50.875,-28.041],[-51.002,-27.963],[-51.135,-27.804],[-51.309,-27.72],[-51.419,-27.655],[-51.578,-27.577],[-51.701,-27.48],[-51.837,-27.522],[-51.969,-27.411],[-52.126,-27.302],[-52.306,-27.266],[-52.419,-27.282],[-52.479,-27.266],[-52.676,-27.246],[-52.761,-27.213],[-52.851,-27.17],[-53,-27.207],[-53.041,-27.125],[-53.071,-27.157],[-53.232,-27.171],[-53.381,-27.094],[-53.508,-27.151],[-53.6,-27.189],[-53.718,-27.183],[-53.837,-27.168],[-53.96,-27.195],[-54.082,-27.299],[-54.217,-27.385],[-54.335,-27.451],[-54.444,-27.46],[-54.573,-27.454],[-54.672,-27.566],[-54.817,-27.536],[-54.903,-27.699],[-55.024,-27.794],[-55.052,-27.852],[-55.172,-27.861],[-55.327,-27.927],[-55.414,-28.055],[-55.564,-28.163],[-55.771,-28.241],[-55.669,-28.341],[-55.757,-28.369],[-55.988,-28.498],[-56.047,-28.624],[-56.3,-28.808],[-56.416,-29.001],[-56.55,-29.117],[-56.649,-29.255],[-56.78,-29.42],[-56.971,-29.643],[-57.172,-29.781],[-57.328,-29.972],[-57.465,-30.11],[-57.568,-30.252],[-57.429,-30.275],[-57.285,-30.294],[-57.115,-30.114],[-56.956,-30.101],[-56.73,-30.172],[-56.537,-30.334],[-56.398,-30.448],[-56.238,-30.573],[-56.15,-30.706],[-55.99,-30.86],[-55.979,-31.073],[-55.704,-30.955],[-55.638,-30.846],[-55.478,-30.954],[-55.371,-31.023],[-55.29,-31.145],[-55.152,-31.293],[-54.983,-31.311],[-54.837,-31.442],[-54.587,-31.456],[-54.455,-31.653],[-53.947,-31.955]]],"SC":[[[-52.443,-26.438],[-52.523,-26.4],[-52.596,-26.416],[-52.68,-26.353],[-52.738,-26.342],[-52.847,-26.344],[-52.938,-26.362],[-53.028,-26.37],[-53.16,-26.351],[-53.264,-26.289],[-53.304,-26.258],[-53.376,-26.242],[-53.431,-26.282],[-53.557,-26.287],[-53.639,-26.251],[-53.686,-26.336],[-53.689,-26.429],[-53.721,-26.538],[-53.723,-26.656],[-53.714,-26.751],[-53.677,-26.844],[-53.672,-26.943],[-53.733,-27.004],[-53.797,-27.04],[-53.8,-27.147],[-53.82,-27.176],[-53.752,-27.188],[-53.686,-27.164],[-53.631,-27.213],[-53.548,-27.176],[-53.488,-27.194],[-53.476,-27.139],[-53.406,-27.137],[-53.355,-27.111],[-53.322,-27.21],[-53.188,-27.192],[-53.14,-27.176],[-53.077,-27.108],[-53.018,-27.093],[-53.026,-27.159],[-52.985,-27.171],[-52.971,-27.218],[-52.929,-27.204],[-52.846,-27.207],[-52.785,-27.206],[-52.763,-27.249],[-52.691,-27.284],[-52.618,-27.266],[-52.536,-27.26],[-52.48,-27.235],[-52.442,-27.25],[-52.398,-27.293],[-52.3,-27.319],[-52.261,-27.257],[-52.225,-27.331],[-52.107,-27.343],[-51.983,-27.375],[-51.936,-27.429],[-51.858,-27.475],[-51.788,-27.515],[-51.717,-27.511],[-51.647,-27.516],[-51.608,-27.541],[-51.548,-27.559],[-51.457,-27.608],[-51.378,-27.66],[-51.315,-27.675],[-51.273,-27.735],[-51.188,-27.778],[-51.053,-27.869],[-51.02,-27.922],[-50.978,-27.948],[-50.923,-28.012],[-50.899,-28.09],[-50.859,-28.14],[-50.761,-28.195],[-50.696,-28.27],[-50.665,-28.338],[-50.544,-28.427],[-50.47,-28.415],[-50.368,-28.421],[-50.301,-28.439],[-50.242,-28.432],[-50.097,-28.484],[-50.027,-28.474],[-49.9,-28.465],[-49.816,-28.469],[-49.748,-28.494],[-49.708,-28.582],[-49.704,-28.63],[-49.839,-28.666],[-49.869,-28.701],[-49.962,-28.854],[-49.956,-28.949],[-49.966,-29.022],[-50.018,-29.163],[-50.146,-29.198],[-50.112,-29.304],[-50.034,-29.35],[-50.01,-29.225],[-49.902,-29.215],[-49.816,-29.286],[-49.742,-29.299],[-49.645,-29.238],[-49.376,-28.956],[-49.188,-28.802],[-48.858,-28.616],[-48.746,-28.505],[-48.746,-28.427],[-48.706,-28.341],[-48.675,-28.256],[-48.667,-28.214],[-48.634,-28.113],[-48.603,-28.033],[-48.621,-27.945],[-48.596,-27.851],[-48.542,-27.828],[-48.498,-27.795],[-48.508,-27.744],[-48.418,-27.589],[-48.406,-27.507],[-48.417,-27.381],[-48.526,-27.408],[-48.595,-27.316],[-48.603,-27.218],[-48.542,-27.183],[-48.482,-27.153],[-48.508,-27.11],[-48.586,-27.145],[-48.589,-27.061],[-48.614,-27.005],[-48.642,-26.913],[-48.62,-26.789],[-48.682,-26.718],[-48.665,-26.581],[-48.594,-26.452],[-48.547,-26.311],[-48.525,-26.21],[-48.569,-26.168],[-48.606,-26.02],[-48.682,-25.984],[-48.95,-25.99],[-49.02,-26.016],[-49.043,-26.005],[-49.167,-26.001],[-49.3,-26.111],[-49.361,-26.137],[-49.429,-26.17],[-49.487,-26.194],[-49.55,-26.233],[-49.654,-26.187],[-49.749,-26.125],[-49.864,-26.055],[-49.934,-26.019],[-50.124,-26.051],[-50.19,-26.07],[-50.248,-26.03],[-50.332,-26.085],[-50.366,-26.112],[-50.429,-26.063],[-50.513,-26.026],[-50.553,-26.059],[-50.629,-26.063],[-50.65,-26.133],[-50.697,-26.182],[-50.73,-26.203],[-50.746,-26.247],[-50.8,-26.231],[-50.9,-26.289],[-50.944,-26.244],[-50.992,-26.235],[-51.077,-26.231],[-51.148,-26.279],[-51.252,-26.352],[-51.293,-26.434],[-51.273,-26.498],[-51.222,-26.594],[-51.283,-26.654],[-51.391,-26.663],[-51.455,-26.641],[-51.512,-26.582],[-51.633,-26.587],[-51.693,-26.581],[-51.784,-26.588],[-51.878,-26.598],[-52.009,-26.567],[-52.081,-26.525],[-52.159,-26.466],[-52.23,-26.467],[-52.304,-26.441],[-52.403,-26.428]]],"PR":[[[-49.13,-24.682],[-49.208,-24.701],[-49.304,-24.597],[-49.296,-24.5],[-49.252,-24.434],[-49.254,-24.318],[-49.351,-24.221],[-49.43,-24.069],[-49.522,-23.917],[-49.608,-23.839],[-49.567,-23.737],[-49.602,-23.652],[-49.6,-23.536],[-49.598,-23.458],[-49.595,-23.367],[-49.627,-23.282],[-49.717,-23.148],[-49.809,-23.089],[-49.867,-23.072],[-49.955,-22.978],[-49.961,-22.931],[-50.053,-22.905],[-50.243,-22.951],[-50.359,-22.916],[-50.527,-22.935],[-50.604,-22.923],[-50.71,-22.953],[-50.824,-22.866],[-50.928,-22.798],[-51.058,-22.766],[-51.214,-22.724],[-51.333,-22.667],[-51.446,-22.653],[-51.56,-22.697],[-51.718,-22.669],[-51.856,-22.632],[-51.941,-22.567],[-52.109,-22.516],[-52.157,-22.645],[-52.228,-22.642],[-52.3,-22.635],[-52.446,-22.608],[-52.589,-22.566],[-52.783,-22.602],[-52.925,-22.566],[-53.038,-22.618],[-53.128,-22.652],[-53.327,-22.765],[-53.485,-22.864],[-53.607,-22.951],[-53.699,-23.235],[-53.932,-23.446],[-54.031,-23.628],[-54.076,-23.765],[-54.081,-23.891],[-54.169,-23.999],[-54.334,-24.116],[-54.323,-24.252],[-54.262,-24.375],[-54.336,-24.508],[-54.332,-24.695],[-54.437,-24.941],[-54.425,-25.153],[-54.491,-25.278],[-54.619,-25.451],[-54.553,-25.588],[-54.425,-25.659],[-54.346,-25.605],[-54.258,-25.594],[-54.163,-25.543],[-54.097,-25.521],[-54.011,-25.567],[-53.932,-25.623],[-53.879,-25.707],[-53.822,-25.799],[-53.819,-25.912],[-53.772,-26.032],[-53.71,-26.131],[-53.639,-26.251],[-53.496,-26.303],[-53.43,-26.282],[-53.304,-26.258],[-53.169,-26.348],[-53.028,-26.37],[-52.908,-26.359],[-52.738,-26.342],[-52.645,-26.381],[-52.523,-26.4],[-52.403,-26.428],[-52.277,-26.461],[-52.159,-26.466],[-52.029,-26.547],[-51.878,-26.598],[-51.738,-26.573],[-51.633,-26.587],[-51.495,-26.587],[-51.391,-26.663],[-51.239,-26.628],[-51.273,-26.498],[-51.27,-26.387],[-51.148,-26.279],[-51.057,-26.244],[-50.944,-26.244],[-50.847,-26.266],[-50.746,-26.247],[-50.703,-26.188],[-50.65,-26.133],[-50.595,-26.07],[-50.513,-26.026],[-50.372,-26.079],[-50.332,-26.085],[-50.222,-26.06],[-50.124,-26.051],[-49.869,-26.034],[-49.749,-26.125],[-49.603,-26.227],[-49.487,-26.194],[-49.381,-26.157],[-49.3,-26.111],[-49.074,-26.001],[-49.02,-26.016],[-48.961,-25.981],[-48.55,-25.852],[-48.404,-25.614],[-48.277,-25.514],[-48.214,-25.473],[-48.096,-25.309],[-48.113,-25.251],[-48.182,-25.134],[-48.24,-24.991],[-48.351,-25.037],[-48.474,-25.013],[-48.556,-25.084],[-48.567,-24.972],[-48.568,-24.849],[-48.502,-24.746],[-48.617,-24.669],[-48.777,-24.696],[-48.912,-24.674],[-49.112,-24.688]],[[-53.654,-25.351],[-53.625,-25.346],[-53.627,-25.347],[-53.654,-25.351]],[[-53.378,-23.241],[-53.378,-23.241],[-53.376,-23.24],[-53.378,-23.241]]],"SP":[[[-46.691,-21.838],[-46.555,-21.653],[-46.519,-21.449],[-46.675,-21.375],[-46.836,-21.371],[-47.013,-21.419],[-47.076,-21.241],[-47.115,-21.105],[-47.181,-20.954],[-47.215,-20.827],[-47.169,-20.703],[-47.123,-20.613],[-47.154,-20.52],[-47.285,-20.406],[-47.231,-20.219],[-47.372,-20.086],[-47.463,-19.966],[-47.595,-20.026],[-47.763,-19.986],[-47.87,-20.076],[-47.981,-20.036],[-48.105,-20.146],[-48.253,-20.078],[-48.375,-20.123],[-48.537,-20.134],[-48.781,-20.164],[-48.887,-20.275],[-48.886,-20.437],[-48.972,-20.208],[-49.121,-20.27],[-49.265,-20.23],[-49.297,-20.017],[-49.356,-19.987],[-49.551,-19.906],[-49.835,-19.933],[-50.003,-19.926],[-50.216,-19.867],[-50.454,-19.786],[-50.614,-19.861],[-50.844,-19.968],[-50.969,-20.036],[-51.069,-20.25],[-51.343,-20.356],[-51.568,-20.618],[-51.622,-20.777],[-51.667,-20.971],[-51.79,-21.102],[-51.88,-21.198],[-51.929,-21.456],[-52.078,-21.515],[-52.056,-21.677],[-52.248,-21.902],[-52.392,-22.115],[-52.587,-22.257],[-52.855,-22.439],[-53.074,-22.549],[-53.038,-22.618],[-52.858,-22.608],[-52.697,-22.627],[-52.446,-22.608],[-52.29,-22.628],[-52.183,-22.655],[-52.109,-22.516],[-51.901,-22.602],[-51.733,-22.629],[-51.56,-22.697],[-51.402,-22.668],[-51.265,-22.668],[-51.058,-22.766],[-50.895,-22.794],[-50.796,-22.951],[-50.604,-22.923],[-50.426,-22.944],[-50.276,-22.932],[-50.053,-22.905],[-49.974,-22.954],[-49.912,-23.051],[-49.809,-23.089],[-49.678,-23.175],[-49.638,-23.349],[-49.598,-23.458],[-49.603,-23.584],[-49.549,-23.704],[-49.608,-23.839],[-49.492,-23.993],[-49.337,-24.138],[-49.254,-24.318],[-49.251,-24.445],[-49.316,-24.555],[-49.208,-24.701],[-49.112,-24.688],[-48.84,-24.665],[-48.675,-24.702],[-48.502,-24.746],[-48.55,-24.867],[-48.58,-25.053],[-48.474,-25.013],[-48.285,-25.039],[-48.216,-25.077],[-48.113,-25.251],[-48.047,-25.259],[-47.843,-24.977],[-47.425,-24.685],[-47.078,-24.448],[-46.898,-24.253],[-46.493,-24.038],[-46.306,-23.993],[-46.166,-23.944],[-45.973,-23.785],[-45.763,-23.763],[-45.502,-23.841],[-45.397,-23.781],[-45.357,-23.623],[-45.212,-23.566],[-45.072,-23.497],[-44.942,-23.357],[-44.751,-23.366],[-44.825,-23.292],[-44.875,-23.185],[-44.802,-23.049],[-44.639,-22.914],[-44.495,-22.847],[-44.318,-22.845],[-44.227,-22.734],[-44.246,-22.606],[-44.406,-22.599],[-44.646,-22.604],[-44.719,-22.463],[-44.89,-22.432],[-45.055,-22.471],[-45.177,-22.547],[-45.4,-22.654],[-45.525,-22.647],[-45.618,-22.638],[-45.679,-22.573],[-45.743,-22.659],[-45.733,-22.722],[-45.848,-22.838],[-46.008,-22.89],[-46.141,-22.868],[-46.345,-22.905],[-46.333,-22.766],[-46.469,-22.673],[-46.456,-22.522],[-46.616,-22.439],[-46.707,-22.258],[-46.613,-22.15],[-46.719,-22.083],[-46.618,-21.995],[-46.666,-21.848]],[[-45.29,-23.869],[-45.242,-23.811],[-45.233,-23.785],[-45.263,-23.741],[-45.34,-23.727],[-45.366,-23.809],[-45.46,-23.89],[-45.444,-23.934],[-45.408,-23.939],[-45.303,-23.909],[-45.269,-23.965],[-45.233,-23.948],[-45.238,-23.909],[-45.29,-23.869]]],"DF":[[[-48.016,-16.05],[-47.939,-16.05],[-47.684,-16.05],[-47.309,-16.05],[-47.31,-16.036],[-47.37,-16.001],[-47.377,-15.962],[-47.362,-15.929],[-47.379,-15.887],[-47.366,-15.827],[-47.315,-15.746],[-47.312,-15.697],[-47.331,-15.684],[-47.334,-15.63],[-47.322,-15.598],[-47.378,-15.576],[-47.418,-15.546],[-47.418,-15.502],[-47.493,-15.502],[-48.035,-15.502],[-48.054,-15.502],[-48.054,-15.502],[-48.074,-15.502],[-48.2,-15.502],[-48.2,-15.623],[-48.235,-15.66],[-48.241,-15.706],[-48.208,-15.718],[-48.209,-15.75],[-48.243,-15.797],[-48.282,-15.831],[-48.275,-15.909],[-48.251,-15.956],[-48.278,-16.05],[-48.085,-16.05],[-48.018,-16.05],[-48.016,-16.05]]]};
+const GEO_CIDADES = {
+ "Araranguá": {
+  "uf": "SC",
+  "lat": -28.9439,
+  "lon": -49.4927
+ },
+ "Bagé": {
+  "uf": "RS",
+  "lat": -31.2324,
+  "lon": -53.9549
+ },
+ "Balsa Nova": {
+  "uf": "PR",
+  "lat": -25.5104,
+  "lon": -49.6846
+ },
+ "Barra Velha": {
+  "uf": "SC",
+  "lat": -26.6537,
+  "lon": -48.7366
+ },
+ "Brasília": {
+  "uf": "DF",
+  "lat": -15.8185,
+  "lon": -47.7252
+ },
+ "Brusque": {
+  "uf": "SC",
+  "lat": -27.1322,
+  "lon": -48.925
+ },
+ "Cachoeira Do Sul": {
+  "uf": "RS",
+  "lat": -30.2092,
+  "lon": -52.9784
+ },
+ "Camaquã": {
+  "uf": "RS",
+  "lat": -30.9068,
+  "lon": -51.8503
+ },
+ "Canguçu": {
+  "uf": "RS",
+  "lat": -31.2098,
+  "lon": -52.6613
+ },
+ "Canoas": {
+  "uf": "RS",
+  "lat": -29.9273,
+  "lon": -51.1751
+ },
+ "Caxias Do Sul": {
+  "uf": "RS",
+  "lat": -29.0681,
+  "lon": -50.9641
+ },
+ "Cruz Alta": {
+  "uf": "RS",
+  "lat": -28.7149,
+  "lon": -53.5667
+ },
+ "Esteio": {
+  "uf": "RS",
+  "lat": -29.8515,
+  "lon": -51.162
+ },
+ "Guarapuava": {
+  "uf": "PR",
+  "lat": -25.374,
+  "lon": -51.4912
+ },
+ "Herval": {
+  "uf": "RS",
+  "lat": -32.0061,
+  "lon": -53.3747
+ },
+ "Ijuí": {
+  "uf": "RS",
+  "lat": -28.3195,
+  "lon": -53.8943
+ },
+ "Imbé": {
+  "uf": "RS",
+  "lat": -29.9329,
+  "lon": -50.1254
+ },
+ "Jaguarão": {
+  "uf": "RS",
+  "lat": -32.3864,
+  "lon": -53.3451
+ },
+ "Lavras Do Sul": {
+  "uf": "RS",
+  "lat": -30.7671,
+  "lon": -54.1655
+ },
+ "Passo Fundo": {
+  "uf": "RS",
+  "lat": -28.2891,
+  "lon": -52.4423
+ },
+ "Pato Branco": {
+  "uf": "PR",
+  "lat": -26.1617,
+  "lon": -52.6656
+ },
+ "Pelotas": {
+  "uf": "RS",
+  "lat": -31.5697,
+  "lon": -52.2916
+ },
+ "Reserva": {
+  "uf": "PR",
+  "lat": -24.5764,
+  "lon": -50.9257
+ },
+ "Rolante": {
+  "uf": "RS",
+  "lat": -29.6379,
+  "lon": -50.5352
+ },
+ "Santa Rita Do Passa Quatro": {
+  "uf": "SP",
+  "lat": -21.6953,
+  "lon": -47.4996
+ },
+ "Santa Vitória Do Palmar": {
+  "uf": "RS",
+  "lat": -33.2048,
+  "lon": -53.1601
+ },
+ "Santo Amaro Da Imperatriz": {
+  "uf": "SC",
+  "lat": -27.7609,
+  "lon": -48.8088
+ },
+ "São Gabriel": {
+  "uf": "RS",
+  "lat": -30.2903,
+  "lon": -54.3743
+ },
+ "São Sepé": {
+  "uf": "RS",
+  "lat": -30.1519,
+  "lon": -53.6089
+ },
+ "Uruguaiana": {
+  "uf": "RS",
+  "lat": -29.8532,
+  "lon": -56.6732
+ },
+ "Viamão": {
+  "uf": "RS",
+  "lat": -30.1871,
+  "lon": -50.9323
+ }
+};
+
+/* projeção simples (equirretangular) com a caixa do Sul + DF + SP */
+function geoCx() {
+  return { lon0: -58.6, lon1: -46.2, lat0: -34.2, lat1: -14.6, w: 640, h: 520 };
+}
+function geoProj(lat, lon) {
+  const c = geoCx();
+  const x = (lon - c.lon0) / (c.lon1 - c.lon0) * c.w;
+  const y = (c.lat1 - lat) / (c.lat1 - c.lat0) * c.h;
+  return [Math.round(x * 10) / 10, Math.round(y * 10) / 10];
+}
+
+/* ---------------- base + pinos num único SVG ----------------
+   Tudo no mesmo <svg> e no mesmo viewBox: assim os pinos caem exatamente
+   sobre o contorno, em qualquer largura de tela. */
+function mapaSVG(provas, ciclo) {
+  const c = geoCx();
+  let d = '';
+  Object.keys(GEO_ESTADOS).forEach(uf => {
+    (GEO_ESTADOS[uf] || []).forEach(anel => {
+      if (!anel || anel.length < 3) return;
+      d += 'M' + anel.map(([lon, lat]) => geoProj(lat, lon).join(',')).join('L') + 'Z';
+    });
+  });
+  return `<svg class="mapa-svg" viewBox="0 0 ${c.w} ${c.h}" preserveAspectRatio="xMidYMid meet"
+      role="img" aria-label="Mapa das credenciadoras do Freio do Proprietário, ciclo ${esc(ciclo)}">
+    <defs>
+      <filter id="pinSombra" x="-70%" y="-70%" width="240%" height="240%">
+        <feDropShadow dx="0" dy="1.2" stdDeviation="1.4" flood-color="#0d1424" flood-opacity=".38"/>
+      </filter>
+    </defs>
+    <path class="mapa-terra" d="${d}"/>
+    <path class="mapa-borda" d="${d}"/>
+    <g class="mapa-pinos-g">${provas.map(pinoProva).join('')}</g>
+  </svg>`;
+}
+
+/* ---------------- dados: uma lista única de provas ---------------- */
+/* Devolve as provas do ciclo escolhido com: cidade, uf, data, feita (bool),
+   eventoId (só quando há prova cadastrada e com resultado) e o rótulo. */
+function mapaProvas(ciclo) {
+  const hoje = hojeISO();
+  const itens = [];
+  const vistos = new Set();
+  const chave = (cidade, data) => norm(String(cidade || '')) + '|' + String(data || '');
+  const temResultado = new Set((S.inscricoes || []).map(i => i.eventoId));
+
+  /* 1) provas cadastradas no portal (podem já ter resultado) */
+  (S.eventos || []).forEach(e => {
+    if (!e.dataInicio) return;
+    if (String(e.ciclo || '') !== String(ciclo)) return;
+    if (!['credenciadora', 'final'].includes(e.tipo)) return;
+    const cidade = e.cidade || e.local || '';
+    if (!cidade) return;
+    const comResultado = temResultado.has(e.id) || e.tipo === 'final';
+    const feita = String(e.dataInicio) <= hoje;
+    const k = chave(cidade, e.dataInicio);
+    vistos.add(k);
+    itens.push({
+      cidade, uf: e.uf || '', data: e.dataInicio,
+      feita, aberta: feita && comResultado,
+      eventoId: e.id, nome: e.nome || 'Credenciadora',
+      tipo: e.tipo
+    });
+  });
+
+  /* 2) calendário oficial da ABCCC (só publica o que está por vir) */
+  (S.calendario || []).forEach(x => {
+    if (!x.data) return;
+    const cicloDoItem = x.ciclo || String(x.data).slice(0, 4);
+    if (String(cicloDoItem) !== String(ciclo)) return;
+    const k = chave(x.cidade, x.data);
+    if (vistos.has(k)) return;
+    vistos.add(k);
+    itens.push({
+      cidade: x.cidade || '', uf: x.uf || (GEO_CIDADES[x.cidade] || {}).uf || '',
+      data: x.data, feita: String(x.data) < hoje, aberta: false,
+      eventoId: null, nome: x.tipo || 'Credenciadora', tipo: 'credenciadora'
+    });
+  });
+
+  return itens.sort((a, b) => String(a.data).localeCompare(String(b.data)));
+}
+
+/* ---------------- pino ---------------- */
+function pinoProva(p, i) {
+  const g = GEO_CIDADES[p.cidade];
+  if (!g) return '';                      /* sem coordenada: não inventa lugar */
+  const [x, y] = geoProj(g.lat, g.lon);
+  const classe = p.feita ? (p.aberta ? 'pino feita ativa' : 'pino feita') : 'pino futura';
+  const rot = `${p.cidade} · ${dataBR(p.data)}`;
+  /* ATENÇÃO: dentro de <svg> só elemento SVG. Um <span> aqui faz o parser
+     sair do contexto SVG e TODOS os pinos seguintes viram HTML — foi o que
+     deixou o mapa com um pino só. O alvo é um <circle> transparente. */
+  const dentro = p.aberta
+    ? `<a class="pino-alvo-link" href="#/prova/${p.eventoId}" aria-label="${esc(rot)} — abrir resultado"><circle class="pino-alvo" r="13"/></a>`
+    : `<circle class="pino-alvo off" r="13"/>`;
+  /* o rótulo vai ao lado, virando para a esquerda perto da borda direita */
+  const esq = x > 470;
+  const dd = String(p.data).slice(8, 10) + '/' + String(p.data).slice(5, 7);
+  return `<g class="${classe}" transform="translate(${x},${y})"
+        tabindex="${p.aberta ? '0' : '-1'}"
+        data-cidade="${esc(p.cidade)}" data-data="${esc(p.data)}"
+        data-aberta="${p.aberta ? '1' : '0'}">
+      <title>${esc(rot)}${p.aberta ? ' — ver resultado' : (p.feita ? '' : ' — ainda vai acontecer')}</title>
+      <circle class="pino-halo" r="14"/>
+      <circle class="pino-corpo" r="6.6" filter="url(#pinSombra)"/>
+      ${p.feita ? '<circle class="pino-miolo" r="2.3"/>' : ''}
+      <text class="pino-rot" x="${esq ? -11 : 11}" y="4" text-anchor="${esq ? 'end' : 'start'}">${esc(p.cidade)}</text>
+      <text class="pino-data" x="${esq ? -11 : 11}" y="16" text-anchor="${esq ? 'end' : 'start'}">${esc(dd)}</text>
+      ${dentro}
+    </g>`;
+}
+
+/* ---------------- tela: mapa + legenda + lista lateral ---------------- */
+function blocoMapa(ciclo) {
+  const provas = mapaProvas(ciclo);
+  if (!provas.length) return '';
+  const semCoord = provas.filter(p => !GEO_CIDADES[p.cidade]);
+  const feitas = provas.filter(p => p.feita);
+  const futuras = provas.filter(p => !p.feita);
+  const c = geoCx();
+
+  const lista = (arr, vazio) => arr.length ? arr.map(p => {
+    const rot = `${p.cidade}${p.uf ? '/' + p.uf : ''}`;
+    const d = dataBR(p.data);
+    const corpo = `<span class="mm-data">${esc(d)}</span>
+      <span class="mm-cid">${esc(rot)}</span>`;
+    return p.aberta
+      ? `<a class="mm-item feita" href="#/prova/${p.eventoId}">${corpo}<span class="mm-seta">→</span></a>`
+      : `<div class="mm-item ${p.feita ? 'feita-off' : 'futura'}">${corpo}${p.feita ? '' : '<span class="mm-tag">em breve</span>'}</div>`;
+  }).join('') : `<div class="mini fraco" style="padding:10px 12px">${vazio}</div>`;
+
+  return `
+  <div class="mapa-bloco">
+    <div class="mapa-topo">
+      <div class="mapa-legenda">
+        <span class="lg-item"><i class="lg-dot feita"></i>Já realizada${feitas.length ? ` · ${feitas.length}` : ''}</span>
+        <span class="lg-item"><i class="lg-dot futura"></i>Ainda vai acontecer${futuras.length ? ` · ${futuras.length}` : ''}</span>
+      </div>
+      <span class="mapa-dica">Toque no pino verde para abrir o resultado</span>
+    </div>
+    <div class="mapa-grade">
+      <div class="mapa-area">
+        ${mapaSVG(provas, ciclo)}
+      </div>
+      <aside class="mapa-lista">
+        <div class="ml-grupo">Já realizadas</div>
+        ${lista(feitas.filter(p => p.aberta).concat(feitas.filter(p => !p.aberta)), 'Nenhuma prova realizada neste ciclo.')}
+        <div class="ml-grupo">Vão acontecer</div>
+        ${lista(futuras, 'Nenhuma prova futura neste ciclo.')}
+        ${semCoord.length ? `<div class="ml-aviso">${semCoord.length} cidade(s) do calendário sem ponto no mapa: ${esc(semCoord.map(p => p.cidade).join(', '))}</div>` : ''}
+      </aside>
+    </div>
+  </div>`;
+}
+
+/* liga o clique/teclado nos pinos ativos (o <a> já resolve, isto é para
+   o teclado e para telas que bloqueiam <a> dentro de <svg>) */
+function ligarMapa() {
+  document.querySelectorAll('.mapa-pinos-g .pino').forEach(g => {
+    const vai = () => {
+      const alvo = g.querySelector('.pino-alvo-link');
+      if (alvo) navegar(alvo.getAttribute('href').replace(/^#/, ''));
+    };
+    g.onclick = (ev) => { if (g.dataset.aberta === '1') { ev.preventDefault(); vai(); } };
+    g.onkeydown = (ev) => {
+      if (g.dataset.aberta === '1' && (ev.key === 'Enter' || ev.key === ' ')) { ev.preventDefault(); vai(); }
+    };
+  });
 }
 
 
@@ -12369,6 +12718,117 @@ table.tabela tbody tr:nth-child(1) td:first-child{font-weight:800;color:var(--az
   .cred-cidade{font-size:12.5px}
   .prova-nome{font-size:12.5px}
   .chips.lin-cat .chip{font-size:11.5px;padding:6px 11px}
+}
+
+/* ===================== 24c. MAPA DAS CREDENCIADORAS =================== */
+.mapa-bloco{
+  background:var(--papel);border:1px solid var(--linha);border-radius:var(--raio);
+  overflow:hidden;margin-bottom:14px;box-shadow:var(--sombra);
+}
+.mapa-topo{
+  display:flex;align-items:center;gap:12px;flex-wrap:wrap;
+  padding:11px 14px;border-bottom:1px solid var(--linha-2);background:var(--papel-2);
+}
+.mapa-legenda{display:flex;align-items:center;gap:16px;flex-wrap:wrap}
+.lg-item{display:inline-flex;align-items:center;gap:6px;font-size:11.5px;
+  font-weight:600;color:var(--texto-medio)}
+.lg-dot{width:9px;height:9px;border-radius:50%;flex:0 0 auto;display:block}
+.lg-dot.feita{background:var(--azul)}
+.lg-dot.futura{background:#fff;border:1.8px dashed #8f9bb0}
+.mapa-dica{margin-left:auto;font-size:10.5px;color:var(--texto-fraco)}
+
+.mapa-grade{display:grid;grid-template-columns:1fr;gap:0}
+@media (min-width:820px){
+  .mapa-grade{grid-template-columns:minmax(0,1.45fr) minmax(240px,.85fr)}
+}
+
+.mapa-area{
+  position:relative;background:
+    radial-gradient(120% 90% at 50% 0%,#f8fafd 0%,#eff3f9 70%,#e8edf6 100%);
+  padding:6px;
+  border-bottom:1px solid var(--linha-2);
+}
+@media (min-width:820px){
+  .mapa-area{border-bottom:0;border-right:1px solid var(--linha-2)}
+}
+/* o svg manda na altura (proporção do viewBox): nada de altura fixa */
+.mapa-svg{
+  display:block;width:100%;height:auto;max-height:min(58vh,440px);
+}
+.mapa-terra{fill:#fff;stroke:none}
+.mapa-borda{fill:none;stroke:#c9d3e4;stroke-width:1.1;stroke-linejoin:round}
+
+/* pinos */
+.pino{cursor:default}
+.pino .pino-halo{fill:transparent}
+.pino .pino-corpo{transition:none}
+.pino-corpo{stroke:#fff;stroke-width:1.6}
+.pino-miolo{fill:#fff}
+/* realizada e com resultado: azul cheio, clicável */
+.pino.feita.ativa{cursor:pointer}
+.pino.feita .pino-corpo{fill:var(--azul)}
+.pino.feita .pino-halo{fill:rgba(0,66,254,.10)}
+.pino.feita.ativa:hover .pino-corpo{fill:var(--azul-2)}
+.pino.feita.ativa:hover .pino-halo{fill:rgba(0,66,254,.20)}
+.pino.feita.ativa:focus-visible{outline:none}
+.pino.feita.ativa:focus-visible .pino-halo{fill:rgba(0,66,254,.28)}
+/* realizada sem resultado importado: azul apagado, sem clique */
+.pino.feita:not(.ativa) .pino-corpo{fill:#93a4c4}
+.pino.feita:not(.ativa) .pino-halo{fill:rgba(147,164,196,.12)}
+/* futura: vazada, tracejada */
+.pino.futura .pino-corpo{fill:#fff;stroke:#7f8da6;stroke-width:1.8;stroke-dasharray:2.2 1.8}
+.pino.futura .pino-halo{fill:rgba(127,141,166,.08)}
+/* rótulo do pino: cidade e dia, legível sem poluir */
+.pino-rot{
+  font-family:var(--sans);font-size:9.5px;font-weight:700;fill:#2b3448;
+  paint-order:stroke;stroke:rgba(255,255,255,.92);stroke-width:2.4px;
+  stroke-linejoin:round;letter-spacing:-.01em;
+}
+.pino-data{
+  font-family:var(--sans);font-size:8px;font-weight:600;fill:#7c8698;
+  paint-order:stroke;stroke:rgba(255,255,255,.92);stroke-width:2.2px;
+  stroke-linejoin:round;font-variant-numeric:tabular-nums;
+}
+.pino.feita.ativa .pino-rot{fill:var(--azul)}
+.pino.futura .pino-rot{fill:#4a5568}
+.pino-alvo{
+  fill:transparent;stroke:none;cursor:inherit;
+}
+.pino.ativa .pino-alvo{cursor:pointer}
+/* alvo de toque maior que o desenho (padrão 44px na escala do SVG) */
+.pino-alvo{pointer-events:all}
+
+/* lista lateral */
+.mapa-lista{max-height:340px;overflow-y:auto;-webkit-overflow-scrolling:touch}
+.ml-grupo{
+  font-size:9px;font-weight:800;letter-spacing:.13em;text-transform:uppercase;
+  color:var(--texto-fraco);padding:10px 13px 6px;background:var(--papel-2);
+  border-bottom:1px solid var(--linha-2);position:sticky;top:0;z-index:1;
+}
+.mm-item{
+  display:flex;align-items:center;gap:8px;padding:8px 13px;
+  border-bottom:1px solid var(--linha-2);text-decoration:none;color:inherit;
+  transition:background var(--trans);
+}
+.mm-item:hover{background:var(--papel-2);text-decoration:none}
+.mm-data{font-size:10.5px;font-weight:700;color:var(--texto-fraco);flex:0 0 auto;
+  min-width:48px;font-variant-numeric:tabular-nums}
+.mm-cid{font-size:12.5px;font-weight:700;color:var(--texto);letter-spacing:-.01em;
+  flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mm-item.feita .mm-cid{color:var(--azul)}
+.mm-item.feita .mm-seta{color:var(--azul);font-weight:700;flex:0 0 auto}
+.mm-item.feita-off{opacity:.62}
+.mm-tag{font-size:8.5px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;
+  color:var(--texto-fraco);background:var(--linha-2);border-radius:4px;padding:2px 6px;
+  flex:0 0 auto}
+.ml-aviso{font-size:10.5px;color:var(--texto-fraco);padding:9px 13px;line-height:1.45;
+  border-top:1px solid var(--linha-2);background:var(--papel-2)}
+
+@media (max-width:640px){
+  .mapa-area{padding:4px}
+    .mapa-dica{display:none}
+  .mapa-lista{max-height:none}
+  .ml-grupo{position:static}
 }
 
 /* ================================ 25. FORMULÁRIOS ====================== */
