@@ -3095,7 +3095,7 @@ function rodapeHTML() {
         <h4>Privacidade</h4>
         <p>Contato de anunciante protegido. Dados pessoais mínimos. Política de correção e exclusão na área do usuário.</p>
         <p class="mini">Ciclo ${esc(S.cicloAtivo)}${dataCarga() ? ' · dados de ' + dataCarga() : ''}</p>
-        <p class="mini fraco" title="Versão do site">versão 2026-11-28 19:17 · 9093698</p>
+        <p class="mini fraco" title="Versão do site">versão 2026-11-28 19:20 · 0c09be2</p>
       </div>
     </div>
   </div></footer>`;
@@ -6376,6 +6376,11 @@ const GEO_CIDADES = {
   "uf": "RS",
   "lat": -30.1871,
   "lon": -50.9323
+ },
+ "Lagoa Vermelha": {
+  "uf": "RS",
+  "lat": -28.2243,
+  "lon": -51.4878
  }
 };
 
@@ -6497,8 +6502,9 @@ function blocoMapa(ciclo) {
   const provas = mapaProvas(ciclo);
   if (!provas.length) return '';
   const semCoord = provas.filter(p => !GEO_CIDADES[p.cidade]);
-  const feitas = provas.filter(p => p.feita);
-  const futuras = provas.filter(p => !p.feita);
+  const noMapa = provas.filter(p => GEO_CIDADES[p.cidade]);
+  const feitas = noMapa.filter(p => p.feita);
+  const futuras = noMapa.filter(p => !p.feita);
   const c = geoCx();
 
   const lista = (arr, vazio) => arr.length ? arr.map(p => {
