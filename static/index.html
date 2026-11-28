@@ -3095,7 +3095,7 @@ function rodapeHTML() {
         <h4>Privacidade</h4>
         <p>Contato de anunciante protegido. Dados pessoais mínimos. Política de correção e exclusão na área do usuário.</p>
         <p class="mini">Ciclo ${esc(S.cicloAtivo)}${dataCarga() ? ' · dados de ' + dataCarga() : ''}</p>
-        <p class="mini fraco" title="Versão do site">versão 2026-11-28 15:58 · f4c73d2</p>
+        <p class="mini fraco" title="Versão do site">versão 2026-11-28 16:00 · a67116e</p>
       </div>
     </div>
   </div></footer>`;
@@ -3245,9 +3245,27 @@ function pgInicio(el, r) {
   const realizadas = provasCiclo.filter(e => String(e.dataInicio) <= hoje);
   const proximas = provasCiclo.filter(e => String(e.dataInicio) > hoje)
     .sort((a, b) => String(a.dataInicio).localeCompare(String(b.dataInicio)));
-  const totalProvas = provasCiclo.length || (S.calendario || [])
-    .filter(x => String(x.ciclo) === String(cicloOk)).length || null;
-  const pctProvas = totalProvas ? Math.round(realizadas.length / totalProvas * 100) : 0;
+  /* provas que já têm resultado importado */
+  const temResultado = new Set((S.inscricoes || []).map(i => i.eventoId));
+
+  /* Base única: o calendário da ABCCC só publica o que está POR VIR, então a
+     união dele com as provas que já têm resultado é o total real da temporada.
+     Deduplica por cidade+data para não contar a mesma prova duas vezes. */
+  const calCiclo = (S.calendario || []).filter(x =>
+    String(x.ciclo || String(x.data || '').slice(0, 4)) === String(cicloOk));
+  const chaveProva = (o) => norm(String(o.cidade || o.local || '') + '|' + String(o.data || o.dataInicio || ''));
+  const mapaProvas = new Map();
+  provasCiclo.forEach(e => {
+    if (temResultado.has(e.id)) mapaProvas.set(chaveProva(e), { data: e.dataInicio, feita: true });
+  });
+  calCiclo.forEach(x => {
+    const k = chaveProva(x);
+    const atual = mapaProvas.get(k);
+    mapaProvas.set(k, { data: x.data, feita: !!(atual && atual.feita) || String(x.data) < hoje });
+  });
+  const totalProvas = mapaProvas.size || provasCiclo.length || null;
+  const feitas = [...mapaProvas.values()].filter(x => x.feita).length;
+  const pctProvas = totalProvas ? Math.round(feitas / totalProvas * 100) : 0;
 
   /* ---------- próximas credenciadoras ---------- */
   const agenda = (S.calendario || [])
@@ -3266,7 +3284,6 @@ function pgInicio(el, r) {
   const proximaProva = futures[0] || null;
 
   /* ---------- últimas provas com resultado ---------- */
-  const temResultado = new Set((S.inscricoes || []).map(i => i.eventoId));
   const ultimas = (S.eventos || [])
     .filter(e => e.dataInicio && String(e.dataInicio) <= hoje)
     /* só o ciclo em exibição: sem isto a lista repetia as finais de 2024/2025 */
@@ -3384,7 +3401,7 @@ function pgInicio(el, r) {
         <h2>Temporada ${esc(cicloOk)}</h2>
       </div>
       <div class="card temp-card">
-        ${realizadas.length ? `<div class="temp-donut">
+        ${feitas > 0 ? `<div class="temp-donut">
           <svg width="104" height="104" viewBox="0 0 104 104" aria-hidden="true">
             <circle cx="52" cy="52" r="44" fill="none" stroke="#e8ebf2" stroke-width="9"/>
             <circle cx="52" cy="52" r="44" fill="none" stroke="#0042fe" stroke-width="9"
@@ -3392,7 +3409,7 @@ function pgInicio(el, r) {
               stroke-dashoffset="${(2 * Math.PI * 44 * (1 - pctProvas / 100)).toFixed(1)}"/>
           </svg>
           <span class="td-centro">
-            <span class="td-n">${realizadas.length}</span>
+            <span class="td-n">${feitas}</span>
             <span class="td-sub">de ${totalProvas} provas</span>
           </span>
         </div>` : `<div class="temp-donut temp-inicio">
@@ -3400,9 +3417,9 @@ function pgInicio(el, r) {
           <span class="ti-rot">${diasAte(proximaProva && proximaProva.data) === '0' ? 'é hoje' : 'dias para<br>a 1ª prova'}</span>
         </div>`}
         <div class="temp-dados">
-          ${realizadas.length
+          ${feitas > 0
             ? `<span class="td-par"><i class="dot-azul"></i>${pctProvas}% Realizadas</span>
-               <span class="td-par"><i class="dot-cinza"></i>${Math.max(totalProvas - realizadas.length, 0)} Restantes</span>`
+               <span class="td-par"><i class="dot-cinza"></i>${Math.max(totalProvas - feitas, 0)} Restantes</span>`
             : `<span class="td-principal">Temporada começa<br>${proximaProva ? esc(dataBR(proximaProva.data)) + ' · ' + esc(proximaProva.cidade || '') : 'em breve'}</span>`}
           <span class="td-par"><i class="dot-cinza-claro"></i>${totalProvas} provas no calendário</span>
         </div>
