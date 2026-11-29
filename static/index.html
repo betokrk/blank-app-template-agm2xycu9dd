@@ -1469,6 +1469,38 @@ function normalizarTiposCalendario() {
     if (lista.length === 1) return lista[0].tipo;
     return '';
   };
+  /* É A BASE OFICIAL QUE MANDA no calendário. O banco guardou datas
+     diferentes das publicadas pela ABCCC (Esteio 26/11 x 30/11; Pato Branco
+     11/11 x 16/12; Caxias 09/12 x 04/08) e o merge mantinha a do banco.
+     Como `BASE_OFICIAL` é o calendário oficial baixado da ABCCC, ele é a
+     VERDADE para cidade, data e tipo: o registro do banco só sobrevive se
+     casar cidade+data com uma prova oficial. */
+  {
+    const chave = (cidade, data) => norm(String(cidade || '')) + '|' + String(data || '');
+    const porChave = new Map();
+    S.calendario.forEach(x => porChave.set(chave(x.cidade, x.data), x));
+    const oficial = [];
+    (BASE_OFICIAL.calendario || []).forEach((c, i) => {
+      const existente = porChave.get(chave(c.cidade, c.data)) || {};
+      oficial.push({
+          ...existente,
+          id: existente.id || ('cal-' + (i + 1)),
+          cidade: c.cidade, data: c.data, dataBR: c.dataBR || dataBR(c.data),
+          tipo_abccc: c.tipo || '',
+          tipo: tipoCalendario(c.tipo),
+          subtipo: c.tipo || '',
+          ciclo: c.data >= '2026-10-17' ? '2027' : '2026'
+      });
+    });
+    /* prova cadastrada À MÃO no painel (não veio da base) continua valendo:
+       só descartamos o que é do calendário e não existe mais na ABCCC */
+    S.calendario.forEach(x => {
+      if (porChave.get(chave(x.cidade, x.data)) && oficial.some(o => chave(o.cidade, o.data) === chave(x.cidade, x.data))) return;
+      if (x.criadoNoPainel) oficial.push(x);
+    });
+    S.calendario = oficial;
+  }
+
   S.calendario = S.calendario.map(x => {
     const origem = x.tipo_abccc || x.subtipo ||
       tipoDaBase(x.cidade, x.data) || '';
@@ -3374,7 +3406,7 @@ function rodapeHTML() {
         <h4>Privacidade</h4>
         <p>Contato de anunciante protegido. Dados pessoais mínimos. Política de correção e exclusão na área do usuário.</p>
         <p class="mini">Ciclo ${esc(S.cicloAtivo)}${dataCarga() ? ' · dados de ' + dataCarga() : ''}</p>
-        <p class="mini fraco" title="Versão do site">versão 2026-11-29 10:19 · 4f6aedb</p>
+        <p class="mini fraco" title="Versão do site">versão 2026-11-29 10:21 · 21970b5</p>
       </div>
     </div>
   </div></footer>`;
