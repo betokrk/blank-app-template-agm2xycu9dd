@@ -3430,7 +3430,7 @@ function rodapeHTML() {
         <h4>Privacidade</h4>
         <p>Contato de anunciante protegido. Dados pessoais mínimos. Política de correção e exclusão na área do usuário.</p>
         <p class="mini">Ciclo ${esc(S.cicloAtivo)}${dataCarga() ? ' · dados de ' + dataCarga() : ''}</p>
-        <p class="mini fraco" title="Versão do site">versão 2026-11-29 11:55 · 77083a2</p>
+        <p class="mini fraco" title="Versão do site">versão 2026-11-29 11:58 · 1e56f51</p>
       </div>
     </div>
   </div></footer>`;
@@ -3563,6 +3563,43 @@ function fecharModal() { const m = $('#modalFundo'); if (m) m.remove(); }
 
    Todo número vem do motor e dos eventos já carregados; nada é inventado.
    ===================================================================== */
+/* =====================================================================
+   ESPAÇO DE BANNER NA HOME
+
+   Ordem de uso: se houver banner cadastrado para a posição (Admin >
+   Banners), ele aparece. Se não houver, o espaço não fica vazio nem
+   quebrado: mostra um destaque do próprio portal, que o dono troca
+   quando quiser vender o lugar.
+   ===================================================================== */
+function slotBanner(pos) {
+  /* uma chamada só: bannerRotativo avança o rodízio a cada leitura */
+  if (typeof bannerRotativo === 'function') {
+    const b = bannerRotativo(pos);
+    if (b) return `<div class="banner-home">${b}</div>`;
+  }
+  const padrao = {
+    home1: { r: 'Calendário', t: 'As 16 etapas do Freio 2027',
+      s: 'Cidades, datas e a próxima prova da temporada', l: '#/provas',
+      c: 'linear-gradient(120deg,#142a44,#1f4e79)' },
+    home2: { r: 'Ranking', t: 'Quem está na frente',
+      s: 'Classificação por categoria, atualizada a cada prova', l: '#/rankings',
+      c: 'linear-gradient(120deg,#3d2b12,#8a6a2a)' },
+    home3: { r: 'Vídeos', t: 'As provas em movimento',
+      s: 'Finais e conjuntos do Freio do Proprietário em vídeo', l: '#/videos',
+      c: 'linear-gradient(120deg,#2a1a2e,#5c3a5e)' }
+  }[pos];
+  if (!padrao) return '';
+  const { ic } = { ic: '' };
+  return `<div class="banner-home">
+    <a class="bn-destaque" href="${padrao.l}" style="background:${padrao.c}">
+      <span class="bd-rot">${esc(padrao.r)}</span>
+      <b>${esc(padrao.t)}</b>
+      <span class="bd-sub">${esc(padrao.s)}</span>
+      <span class="bd-seta">→</span>
+    </a>
+  </div>`;
+}
+
 function pgInicio(el, r) {
   const ciclo = r.params.ciclo || S.cicloAtivo;
   const disp = ciclosDisponiveis();
@@ -3728,7 +3765,7 @@ function pgInicio(el, r) {
   </section>
 
   <!-- Banner: entre o Ranking e o Mapa -->
-  ${bannerRotativo('home1') ? `<div class="banner-home">${bannerRotativo('home1')}</div>` : ''}
+  ${slotBanner('home1')}
 
   <!-- Mapa das provas: realizadas (clique abre) e a realizar -->
   <section class="sec">
@@ -3736,7 +3773,7 @@ function pgInicio(el, r) {
   </section>
 
   <!-- Banner: entre o Mapa e o Gráfico -->
-  ${bannerRotativo('home2') ? `<div class="banner-home">${bannerRotativo('home2')}</div>` : ''}
+  ${slotBanner('home2')}
 
   <!-- % de provas realizadas vs a realizar (o gráfico que ele pediu de volta) -->
   ${totalProvas ? `<section class="sec">
@@ -3760,7 +3797,7 @@ function pgInicio(el, r) {
   </section>` : ''}
 
   <!-- Banner: abaixo do Gráfico -->
-  ${bannerRotativo('home3') ? `<div class="banner-home">${bannerRotativo('home3')}</div>` : ''}
+  ${slotBanner('home3')}
 `;
 
   /* na home o topo do app fica oculto: a gaveta vive aqui */
@@ -14741,6 +14778,21 @@ const TEMA_EXTRA = `
 .cf-acao.fraco{color:#8a94a3;font-weight:600}
 /* ================= BANNERS NA HOME ================= */
 .banner-home{display:block;margin:14px 0}
+.bn-destaque{
+  position:relative;display:flex;flex-direction:column;gap:2px;
+  padding:14px 44px 14px 16px;border-radius:13px;color:#fff;text-decoration:none;
+  min-height:76px;justify-content:center;overflow:hidden;
+  box-shadow:0 2px 10px rgba(16,26,43,.16);
+}
+.bn-destaque b{font-size:15.5px;font-weight:800;letter-spacing:-.01em;line-height:1.25}
+.bn-destaque .bd-rot{font-size:9.5px;font-weight:800;text-transform:uppercase;
+  letter-spacing:.14em;color:rgba(255,255,255,.72)}
+.bn-destaque .bd-sub{font-size:11.5px;color:rgba(255,255,255,.82)}
+.bn-destaque .bd-seta{
+  position:absolute;right:14px;top:50%;transform:translateY(-50%);
+  width:26px;height:26px;border-radius:50%;background:rgba(255,255,255,.16);
+  display:flex;align-items:center;justify-content:center;font-size:14px;
+}
 @media(min-width:900px){.banner-home{margin:18px 0}}
 `;
 
