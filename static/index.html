@@ -3249,7 +3249,7 @@ function rodapeHTML() {
         <h4>Privacidade</h4>
         <p>Contato de anunciante protegido. Dados pessoais mínimos. Política de correção e exclusão na área do usuário.</p>
         <p class="mini">Ciclo ${esc(S.cicloAtivo)}${dataCarga() ? ' · dados de ' + dataCarga() : ''}</p>
-        <p class="mini fraco" title="Versão do site">versão 2026-11-28 22:36 · 6777906</p>
+        <p class="mini fraco" title="Versão do site">versão 2026-11-28 22:52 · 9dd7130</p>
       </div>
     </div>
   </div></footer>`;
@@ -6543,6 +6543,7 @@ function geoProj(lat, lon) {
    sobre o contorno, em qualquer largura de tela. */
 function mapaSVG(provas, ciclo) {
   const c = geoCx();
+  const pd = pinosDeslocados(provas);
   let d = '';
   GEO_UFS.forEach(uf => {
     (GEO_ESTADOS[uf] || []).forEach(anel => {
@@ -6560,7 +6561,8 @@ function mapaSVG(provas, ciclo) {
     <g class="mapa-zoom-g">
       <path class="mapa-terra" d="${d}"/>
       <path class="mapa-borda" d="${d}"/>
-      <g class="mapa-pinos-g">${pinosDeslocados(provas).join('')}</g>
+      <g class="mapa-pinos-g">${pd.pinos}</g>
+      <g class="mapa-labs-g">${pd.rotulos}</g>
     </g>
   </svg>`;
 }
@@ -6639,11 +6641,117 @@ function mapaProvas(ciclo) {
    e troca de lado perto da borda direita, para o texto não sair do mapa. */
 const PASSO_LEQUE = 19;     /* distância entre pinos vizinhos, em unidades */
 
+/* Decide para que lado cada nome de cidade vai, para os textos não se
+   sobreporem. Cada cidade olha as vizinhas: escolhe o lado (direita ou
+   esquerda) cujo retângulo do texto não bate no de ninguém. Se os dois
+   batem, fica com o de menos colisões. Funciona em coordenadas do mapa,
+   então vale em qualquer largura de tela. */
+/* Largura aproximada de um texto do mapa, no sistema do viewBox. A fonte é
+   9.5px extra-bold; 5.5px por caractere é o que mede de verdade (4.6 era
+   otimista e cortava "Jaguarão" e "Balsa Nova" na borda). */
+function largTextoMapa(s) { return String(s || '').length * 5.5; }
+
+function posicoesDosNomes(provas) {
+  const largTexto = largTextoMapa;
+  const ALT = 21;                        /* duas linhas (9.5px + 7px) medem ~21, não 14 */
+  const CX = GEO_BOX.w, CY = GEO_BOX.h;
+
+  /* uma entrada por CIDADE: cidade com duas provas não pode gerar dois nomes */
+  const vistas = new Set();
+  const postos = [];
+  provas.forEach(p => {
+    const k = norm(String(p.cidade || ''));
+    if (vistas.has(k)) return;
+    vistas.add(k);
+    const g = GEO_CIDADES[p.cidade];
+    if (!g) return;
+    const [x, y] = geoProj(g.lat, g.lon);
+    if (x < 0 || x > CX || y < 0 || y > CY) return;   /* fora do desenho */
+    postos.push({ p, x, y });
+  });
+
+  /* ordem de cima para baixo: o mais visível escolhe primeiro */
+  postos.sort((a, b) => (a.y - b.y) || (a.x - b.x));
+
+  const ocupados = postos.map(o => ({ x: o.x - 7, y: o.y - 7, w: 14, h: 14 }));
+  const bate = r => ocupados.some(o =>
+    r.x < o.x + o.w && o.x < r.x + r.w && r.y < o.y + o.h && o.y < r.y + r.h);
+  const cabeNoMapa = r => r.x >= 1 && r.x + r.w <= CX - 1 && r.y >= 1 && r.y + r.h <= CY - 1;
+
+  /* candidatos, do melhor para o pior: ao lado do pino, depois acima e
+     abaixo com linha-guia. [dx do texto, dy, âncora] */
+  /* Grade de candidatos ao redor do pino: ao lado, acima e abaixo, cada vez
+     mais longe. Gerar em vez de listar dá cobertura fina o bastante para 31
+     cidades num mapa estreito sem dois nomes se encostarem. */
+  const CAND = [];
+  for (const d of [10, 26, 44, 62, 80]) {            /* distância horizontal */
+    for (const dy of [-6, 14, -20, 22, -34, 36, -48, 50]) {
+      CAND.push([d, dy, 'start']);
+      CAND.push([-d, dy, 'end']);
+    }
+  }
+  for (const dy of [-6, 14, -20, 22, -34, 36, -48, 50, -62, 64, -78, 80, -94, 96]) {
+    CAND.push([0, dy, 'middle']);                    /* centralizado */
+  }
+
+  const pos = new Map();
+  postos.forEach(({ p, x, y }) => {
+    const w = largTexto(p.cidade);
+    let escolha = null;
+    for (const [dx, dy, anc] of CAND) {
+      const tx = x + dx;
+      const r = anc === 'start' ? { x: tx, y: y + dy, w, h: ALT }
+        : anc === 'end' ? { x: tx - w, y: y + dy, w, h: ALT }
+          : { x: tx - w / 2, y: y + dy, w, h: ALT };
+      if (!cabeNoMapa(r)) continue;
+      if (bate(r)) continue;
+      escolha = { dx, dy, anc, r };
+      break;
+    }
+    if (!escolha) {
+      /* Nada coube na grade: varredura em espiral procurando a posição com
+         MENOR sobreposição — o nome nunca some e nunca fica em cima de outro
+         por escolha, só quando não existe espaço livre. É o caso do
+         aglomerado de Porto Alegre (Esteio, Canoas, Viamão, Rolante, Imbé). */
+      const sobre = (r) => ocupados.reduce((s, o) => {
+        const w = Math.min(r.x + r.w, o.x + o.w) - Math.max(r.x, o.x);
+        const h = Math.min(r.y + r.h, o.y + o.h) - Math.max(r.y, o.y);
+        return (w > 0 && h > 0) ? s + w * h : s;
+      }, 0);
+      let melhor = null;
+      for (let dx = -150; dx <= 150; dx += 10) {
+        for (let dy = -78; dy <= 88; dy += 11) {
+          for (const anc2 of ['start', 'end', 'middle']) {
+            const tx2 = x + dx;
+            const r = anc2 === 'start' ? { x: tx2, y: y + dy, w, h: ALT }
+              : anc2 === 'end' ? { x: tx2 - w, y: y + dy, w, h: ALT }
+                : { x: tx2 - w / 2, y: y + dy, w, h: ALT };
+            if (!cabeNoMapa(r)) continue;
+            const s = sobre(r);
+            const dist = Math.abs(dx) + Math.abs(dy);
+            if (!melhor || s < melhor.s - 0.5 || (Math.abs(s - melhor.s) <= 0.5 && dist < melhor.dist)) {
+              melhor = { dx, dy, anc: anc2, r, s, dist };
+            }
+            if (s === 0) break;
+          }
+          if (melhor && melhor.s === 0) break;
+        }
+        if (melhor && melhor.s === 0) break;
+      }
+      escolha = melhor || { dx: 10, dy: -6, anc: 'start', r: { x: x + 10, y: y - 6, w, h: ALT } };
+    }
+    ocupados.push(escolha.r);
+    /* linha-guia: quando o texto está longe do pino, liga os dois */
+    const longe = Math.abs(escolha.dy) > 8 || Math.abs(escolha.dx) > 12;
+    pos.set(norm(String(p.cidade || '')), { ...escolha, longe });
+  });
+  return pos;
+}
+
 function pinosDeslocados(provas) {
-  /* quais provas ganham rótulo: as realizadas e as 4 próximas. Com 38 provas
-     o mapa virava um emaranhado de texto e perdia a leitura. */
-  const futuras = provas.filter(x => !x.feita);
-  const marcadas = new Set(futuras.slice(0, 4));
+  /* NOME EM TODA CIDADE COM PROVA — foi o pedido do dono. O desvio de lado
+     (ladosDosNomes) é o que impede o emaranhado. */
+  const pos = posicoesDosNomes(provas);
   /* agrupa por cidade normalizada, preservando a ordem cronológica */
   const grupos = new Map();
   provas.forEach(p => {
@@ -6653,23 +6761,32 @@ function pinosDeslocados(provas) {
   });
 
   const saida = [];
-  grupos.forEach(lista => {
+  const rotulos = [];
+  grupos.forEach((lista, chave) => {
     const n = lista.length;
+    /* datas da cidade, sem repetir: "18/02 · 26/03" numa linha só */
+    const datas = [...new Set(lista.map(p =>
+      String(p.data).slice(8, 10) + '/' + String(p.data).slice(5, 7)))].join(' · ');
+    /* o nome fica no pino do MEIO do leque, para não puxar o texto para
+       um lado só quando a cidade tem duas provas */
+    const iRot = Math.floor((n - 1) / 2);
     lista.forEach((p, i) => {
       /* posição no leque: -1, 0, +1 ... multiplicada pelo passo */
       const off = n === 1 ? 0 : (i - (n - 1) / 2) * PASSO_LEQUE;
-      saida.push(pinoProva(p, i, n, off, p.feita || marcadas.has(p)));
+      const rot = (i === iRot) ? { cidade: p.cidade, data: datas, pos: pos.get(chave) } : null;
+      const r = pinoProva(p, i, n, off, rot, pos.get(chave));
+      if (r && r.pino) {
+        saida.push(r.pino);
+        if (r.lab) rotulos.push(r.lab);
+      }
     });
   });
 
-  /* devolve na mesma ordem cronológica de antes (o agrupamento não muda a
-     ordem dentro do grupo, mas reordena entre grupos) */
-  const ordem = new Map(provas.map((p, i) => [p, i]));
-  return saida;
+  return { pinos: saida.join(''), rotulos: rotulos.join('') };
 }
 
 /* ---------------- pino ---------------- */
-function pinoProva(p, i, nCidade, off, comRotulo) {
+function pinoProva(p, i, nCidade, off, comRotulo, lado) {
   const g = GEO_CIDADES[p.cidade];
   if (!g) return '';                      /* sem coordenada: não inventa lugar */
   const [x0, y0] = geoProj(g.lat, g.lon);
@@ -6688,9 +6805,23 @@ function pinoProva(p, i, nCidade, off, comRotulo) {
      mais de uma prova, o rótulo sai pelo lado de fora do leque — o da
      esquerda escreve para a esquerda, o da direita para a direita — senão os
      dois textos se sobrepõem no meio. */
-  const esq = varias ? (off < 0) : (x > 470);
+  /* A posição do nome vem calculada de posicoesDosNomes(): âncora, desvio
+     e, quando o texto fica longe do pino, uma linha-guia. */
   const dd = String(p.data).slice(8, 10) + '/' + String(p.data).slice(5, 7);
-  return `<g class="${classe}${varias ? ' pino-aglomerado' : ''}" transform="translate(${x},${y})"
+  const posi = (comRotulo && comRotulo.pos) || { dx: 10, dy: -6, anc: 'start' };
+  const ax = posi.dx;
+  /* baseline: a caixa do texto começa em dy e a 1ª linha assenta 9px abaixo
+     (a 2ª, 18.5), o que alinha cidade e data dentro do retângulo reservado.
+     Com dy=-6 o texto fica na altura do pino; com dy=22, abaixo dele. */
+  const ay = posi.dy + 9;
+  const ayD = posi.dy + 18.5;
+  const anc = posi.anc;
+  const lab = comRotulo ? `<g class="pino-lab" transform="translate(${x0},${y})">
+        ${posi.longe ? `<line class="pino-guia" x1="0" y1="0" x2="${ax}" y2="${posi.dy + 3}" />` : ''}
+        <text class="pino-rot" x="${ax}" y="${ay}" text-anchor="${anc}">${esc(comRotulo.cidade)}</text>
+        <text class="pino-data" x="${ax}" y="${ayD}" text-anchor="${anc}">${esc(comRotulo.data || dd)}</text>
+      </g>` : '';
+  const gPino = `<g class="${classe}${varias ? ' pino-aglomerado' : ''}" transform="translate(${x},${y})"
         tabindex="${p.aberta ? '0' : '-1'}"
         data-cidade="${esc(p.cidade)}" data-data="${esc(p.data)}"
         data-aberta="${p.aberta ? '1' : '0'}" data-off="${off || 0}">
@@ -6699,12 +6830,9 @@ function pinoProva(p, i, nCidade, off, comRotulo) {
       <circle class="pino-halo" r="14"/>
       <circle class="pino-corpo" r="6.6" filter="url(#pinSombra)"/>
       ${p.feita ? '<circle class="pino-miolo" r="2.3"/>' : ''}
-      ${comRotulo ? `<g class="pino-lab">
-        <text class="pino-rot" x="${esq ? -10 : 10}" y="3.5" text-anchor="${esq ? 'end' : 'start'}">${esc(p.cidade)}</text>
-        <text class="pino-data" x="${esq ? -10 : 10}" y="14" text-anchor="${esq ? 'end' : 'start'}">${esc(dd)}</text>
-      </g>` : ''}
       ${dentro}
     </g>`;
+  return { pino: gPino, lab };
 }
 
 /* ---------------- tela: mapa + legenda + lista lateral ---------------- */
@@ -6712,10 +6840,18 @@ function blocoMapa(ciclo) {
   const provas = mapaProvas(ciclo);
   if (!provas.length) return '';
 
+  const c = geoCx();
   const noMapa = provas.filter(p => GEO_CIDADES[p.cidade]);
+  /* cidade com prova mas fora do recorte do desenho (Brasília/DF, Santa Rita
+     do Passa Quatro/SP): não pode ficar invisível — vai listada abaixo. */
+  const foraDoMapa = provas.filter(p => {
+    const g = GEO_CIDADES[p.cidade];
+    if (!g) return false;
+    const [x, y] = geoProj(g.lat, g.lon);
+    return x < 0 || x > c.w || y < 0 || y > c.h;
+  });
   const feitas = noMapa.filter(p => p.feita);
   const futuras = noMapa.filter(p => !p.feita);
-  const c = geoCx();
 
   const lista = (arr, vazio) => arr.length ? arr.map(p => {
     const rot = `${p.cidade}${p.uf ? '/' + p.uf : ''}`;
@@ -6749,6 +6885,10 @@ function blocoMapa(ciclo) {
         </div>
         ${mapaSVG(provas, ciclo)}
       </div>
+      ${foraDoMapa.length ? `<div class="mapa-fora">
+        <b>Fora do mapa do Sul:</b>
+        ${foraDoMapa.map(p => `<a class="mf-item" href="#/provas">${esc(p.cidade)}${p.uf ? '/' + p.uf : ''} <span>${esc(dataBR(p.data))}</span></a>`).join('')}
+      </div>` : ''}
     </div>
   </div>`;
 }
@@ -13160,13 +13300,30 @@ table.tabela tbody tr:nth-child(1) td:first-child{font-weight:800;color:var(--az
 .pino.futura .pino-halo{fill:rgba(127,141,166,.08)}
 /* rótulo do pino: cidade e dia, legível sem poluir */
 .pino-rot{
-  font-family:var(--sans);font-size:8.5px;font-weight:700;fill:#26303f;
-  paint-order:stroke;stroke:#fff;stroke-width:2.8px;
-  stroke-linejoin:round;letter-spacing:-.01em;
+  font-family:var(--sans);font-size:9.5px;font-weight:800;fill:#1d2735;
+  paint-order:stroke;stroke:#fff;stroke-width:3px;
+  stroke-linejoin:round;letter-spacing:-.02em;
+}
+/* cidades com prova que caem fora do recorte do mapa (DF/SP) */
+.mapa-fora{
+  display:flex;flex-wrap:wrap;align-items:center;gap:6px;
+  padding:9px 12px;border-top:1px solid var(--linha-2);background:var(--papel-2);
+  font-size:11px;color:var(--texto-medio);
+}
+.mapa-fora b{font-weight:700;color:var(--texto)}
+.mf-item{
+  display:inline-flex;gap:5px;align-items:baseline;text-decoration:none;
+  padding:4px 9px;border:1px solid var(--linha);border-radius:999px;
+  background:var(--papel);color:var(--texto);font-weight:600;
+}
+.mf-item span{font-size:10px;color:var(--texto-fraco);font-variant-numeric:tabular-nums}
+.pino-guia{
+  stroke:#a9b3c2;stroke-width:.9;stroke-dasharray:1.6 1.6;opacity:.75;
+  fill:none;pointer-events:none;
 }
 .pino-data{
   font-family:var(--sans);font-size:7px;font-weight:700;fill:#8b94a4;
-  paint-order:stroke;stroke:#fff;stroke-width:2.4px;
+  paint-order:stroke;stroke:#fff;stroke-width:2.6px;
   stroke-linejoin:round;font-variant-numeric:tabular-nums;
 }
 .pino.feita.ativa .pino-rot{fill:var(--azul)}
@@ -13350,9 +13507,9 @@ body.gaveta-aberta .btn-gaveta .trilha:nth-child(3){transform:translateY(-5.9px)
 /* Sem max-height: limitar a ALTURA de um svg com preserveAspectRatio
    estica o desenho (foi o que aconteceu). Para caber menos, limitamos a
    LARGURA — a altura vem da proporção real da malha. */
-.mapa-svg{max-width:290px;margin:0 auto}
-@media (min-width:700px){ .mapa-svg{max-width:380px} }
-@media (min-width:820px){ .mapa-svg{max-width:420px} }
+.mapa-svg{max-width:344px;margin:0 auto}
+@media (min-width:700px){ .mapa-svg{max-width:430px} }
+@media (min-width:820px){ .mapa-svg{max-width:470px} }
 @media (max-width:380px){ .mapa-svg{max-width:255px} }
 @media (max-width:640px){
   .mapa-area{padding:0}
@@ -13556,16 +13713,15 @@ window.addEventListener('error', function (e) {
 });
 </script>
 <script>
-/* saída da abertura: some sozinha em 2,5 s (o GIF tem 2,0 s) e também
-   no primeiro toque/clique, para ninguém ficar esperando. Roda UMA vez por
-   sessão — quem já entrou não vê de novo a cada página. */
+/* Saída da abertura: some sozinha em 2,5 s (o GIF tem 2,0 s) e também no
+   primeiro toque/clique, para ninguém ficar esperando.
+   Aparece SEMPRE que a página é aberta — antes havia uma trava de
+   sessionStorage ("uma vez por sessão") e o dono abriu de novo na mesma
+   aba: para ele o GIF tinha sumido. Abertura de portal é marca, não
+   incômodo; agora roda em toda entrada. */
 (function () {
   var box = document.getElementById('scc-splash');
   if (!box) return;
-  var jaViu = false;
-  try { jaViu = sessionStorage.getItem('fp-splash') === '1'; } catch (e) { }
-  if (jaViu) { box.parentNode.removeChild(box); return; }
-  try { sessionStorage.setItem('fp-splash', '1'); } catch (e) { }
   var saiu = false;
   function sair() {
     if (saiu) return;
