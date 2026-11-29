@@ -704,6 +704,7 @@ async function carregarConfigServidor() {
       S.config = S.config || {};
       if (c.logo_url) S.config.logo = c.logo_url;
       if (c.logo_letra) S.config.logoLetra = c.logo_letra;
+      if (c.foto_hero) S.config.fotoHero = c.foto_hero;
     }
   } catch (e) { /* segue com o padrão */ }
 }
@@ -2060,7 +2061,7 @@ const CSS = `
   --azul:#1b3a5c; --azul-2:#2b5480; --dourado:#b8862b; --vermelho:#a63a30;
   --texto:#241d16; --texto-fraco:#736857; --linha:#e2d9c8; --linha-2:#efe8db;
   --raio:14px; --sombra:0 1px 2px rgba(36,29,22,.06),0 8px 24px rgba(36,29,22,.06);
-  --topo:62px;
+  --topo:29px;
 }
 *{box-sizing:border-box}
 html,body{max-width:100%;overflow-x:hidden}
@@ -3016,18 +3017,32 @@ const MENU = MENU_COMPLETO.filter(([id]) => !ABAS_OCULTAS.includes(id));
 function marcaLogo() {
   const m = (S.config && S.config.logo) || null;
   if (m) return `<img class="ferro-logo" src="${esc(m)}" alt="">`;
+  /* sem logo cadastrada usa a mesma marca da home (os 15 anos), que vive
+     no tema; a letra é só o último recurso. */
+  if (typeof LOGO_FP === 'string' && LOGO_FP) return `<img class="ferro-logo" src="${LOGO_FP}" alt="FP">`;
   const letra = ((S.config && S.config.logoLetra) || 'F').slice(0, 2).toUpperCase();
   return `<span class="ferro" aria-hidden="true">${esc(letra)}</span>`;
 }
 
 function topoHTML(rota) {
   const logado = !!SESSAO;
+  /* O mesmo cabeçalho da home, 50% mais fino: marca (logo + nome + barras
+     ouro/azul), a lupa, o sino e a gaveta. A logo é a mesma da home. */
   return `<header class="topo"><div class="wrap topo-in">
     <a class="marca" href="#/inicio" aria-label="Portal Freio do Proprietário">
       ${marcaLogo()}
-      <span>Freio do Proprietário<small>portal da modalidade</small></span>
+      <span class="cm-txt">
+        <span class="cm-nome">Freio do Proprietário</span>
+        <span class="cm-barras"><i></i><i></i></span>
+      </span>
     </a>
     <span class="esp"></span>
+    <button type="button" class="cab-ic" id="btnBuscaTopo" aria-label="Buscar no portal">
+      <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M16.5 16.5 21 21"/></svg>
+    </button>
+    <a class="cab-ic" href="#/noticias" aria-label="Notícias">
+      <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8.6a6 6 0 1 0-12 0c0 4.1-1.4 5.4-1.4 5.4h14.8S18 12.7 18 8.6Z"/><path d="M10.3 17.4a2 2 0 0 0 3.4 0"/></svg>
+    </a>
     <button class="btn-gaveta" id="btnGaveta" aria-label="Abrir todas as funções" aria-expanded="false"
       aria-controls="gavetaMenu">
       <span class="trilha"></span><span class="trilha"></span><span class="trilha"></span>
@@ -3302,6 +3317,9 @@ function render() {
     }
   });
   if (typeof ligarGaveta === 'function') ligarGaveta();
+  /* a lupa da barra do topo leva para a busca (a mesma tela da home) */
+  const bt = $('#btnBuscaTopo');
+  if (bt) bt.onclick = () => navegar('#/busca');
   linksDeVerdade(app);
   /* na home o cabeçalho grande já traz a marca FP: evita repetir a mesma
      assinatura duas vezes na mesma dobra. Só apresentação. */
@@ -3412,7 +3430,7 @@ function rodapeHTML() {
         <h4>Privacidade</h4>
         <p>Contato de anunciante protegido. Dados pessoais mínimos. Política de correção e exclusão na área do usuário.</p>
         <p class="mini">Ciclo ${esc(S.cicloAtivo)}${dataCarga() ? ' · dados de ' + dataCarga() : ''}</p>
-        <p class="mini fraco" title="Versão do site">versão 2026-11-29 11:29 · 066f1e3</p>
+        <p class="mini fraco" title="Versão do site">versão 2026-11-29 11:55 · 77083a2</p>
       </div>
     </div>
   </div></footer>`;
@@ -3640,7 +3658,7 @@ function pgInicio(el, r) {
   el.innerHTML = `
   <!-- 1. cabeçalho com foto -->
   <section class="cab-hero">
-    <div class="cab-foto" role="img" aria-label="Conjunto em prova do Freio do Proprietário"${typeof FOTO_HERO === 'string' ? ` style="background-image:url(${FOTO_HERO})"` : ''}></div>
+    <div class="cab-foto" role="img" aria-label="Conjunto em prova do Freio do Proprietário" style="background-image:url(${esc((S.config && S.config.fotoHero) || (typeof FOTO_HERO === 'string' ? FOTO_HERO : ''))})"></div>
     <div class="cab-veu"></div>
     <div class="cab-in">
       <div class="cab-topo">
@@ -3709,10 +3727,16 @@ function pgInicio(el, r) {
     </div>
   </section>
 
+  <!-- Banner: entre o Ranking e o Mapa -->
+  ${bannerRotativo('home1') ? `<div class="banner-home">${bannerRotativo('home1')}</div>` : ''}
+
   <!-- Mapa das provas: realizadas (clique abre) e a realizar -->
   <section class="sec">
     ${blocoMapa(cicloOk)}
   </section>
+
+  <!-- Banner: entre o Mapa e o Gráfico -->
+  ${bannerRotativo('home2') ? `<div class="banner-home">${bannerRotativo('home2')}</div>` : ''}
 
   <!-- % de provas realizadas vs a realizar (o gráfico que ele pediu de volta) -->
   ${totalProvas ? `<section class="sec">
@@ -3734,6 +3758,9 @@ function pgInicio(el, r) {
       ${proximaProva ? `<div class="prog-prox">Próxima: <b>${esc(proximaProva.cidade)}</b> · ${esc(dataBR(proximaProva.data))}</div>` : ''}
     </div>
   </section>` : ''}
+
+  <!-- Banner: abaixo do Gráfico -->
+  ${bannerRotativo('home3') ? `<div class="banner-home">${bannerRotativo('home3')}</div>` : ''}
 `;
 
   /* na home o topo do app fica oculto: a gaveta vive aqui */
@@ -3999,56 +4026,104 @@ function blocoAgenda() {
 }
 
 function pgProvas(el, r) {
-  const ciclo = r.params.ciclo || '';
+  const ciclo = r.params.ciclo || (typeof cicloAtual === 'function' ? cicloAtual() : '2027');
   const uf = r.params.uf || '';
   const tipo = r.params.tipo || '';
-  let lista = S.eventos.slice();
-  if (ciclo) lista = lista.filter(e => e.ciclo === ciclo);
-  if (uf) lista = lista.filter(e => e.uf === uf);
-  if (tipo) lista = lista.filter(e => e.tipo === tipo);
-  const futuras = lista.filter(e => e.dataInicio > hojeISO()).sort((a, b) => a.dataInicio.localeCompare(b.dataInicio));
-  const passadas = lista.filter(e => e.dataInicio <= hojeISO()).sort((a, b) => b.dataInicio.localeCompare(a.dataInicio));
-  lista = passadas.concat(futuras);
 
-  const ufs = Array.from(new Set(S.eventos.map(e => e.uf))).sort();
+  /* A MESMA lista do mapa — só provas do Freio do Proprietário. */
+  let lista = provasDoFreio(ciclo);
+  if (uf) lista = lista.filter(x => x.uf === uf);
+  const futuras = lista.filter(x => !x.feita).sort((a, b) => a.data.localeCompare(b.data));
+  const passadas = lista.filter(x => x.feita).sort((a, b) => b.data.localeCompare(a.data));
+
+  const ufs = Array.from(new Set(lista.map(x => x.uf).filter(Boolean))).sort();
+  const ciclos = Array.from(new Set([...(S.ciclos || []).map(c => c.id),
+    ...(S.eventos || []).map(e => e.ciclo), ...(S.calendario || []).map(x => x.ciclo || String(x.data).slice(0, 4))]))
+    .filter(Boolean).sort().reverse();
 
   el.innerHTML = `
   <div class="cab-pagina">
     <div class="ol">Início / Provas</div>
-    <h1>Calendário e provas</h1>
-    <p>Credenciadoras e finais por ciclo, com cidade, núcleo promotor, categorias disputadas, jurados por etapa e documentos de origem.</p>
+    <h1>Provas do Freio do Proprietário</h1>
+    <p>As etapas do Freio do Proprietário da temporada ${esc(ciclo)}: ${futuras.length} a realizar e ${passadas.length} já realizada${passadas.length === 1 ? '' : 's'}.
+      Credenciadoras, parafreios e finais têm a sua própria aba.</p>
   </div>
   <div class="card">
     <div class="filtros" style="margin-top:0">
       <div class="campo"><label>Ciclo</label><select id="fCiclo">
-        <option value="">Todos</option>
-        ${Array.from(new Set(S.eventos.map(e => e.ciclo))).sort().reverse().map(cc => `<option value="${cc}" ${cc === ciclo ? 'selected' : ''}>${cc}</option>`).join('')}
+        ${ciclos.map(cc => `<option value="${esc(cc)}" ${cc === ciclo ? 'selected' : ''}>${esc(cc)}</option>`).join('')}
       </select></div>
       <div class="campo"><label>Estado</label><select id="fUf"><option value="">Todos</option>
-        ${ufs.map(u => `<option value="${u}" ${u === uf ? 'selected' : ''}>${u}</option>`).join('')}</select></div>
-      <div class="campo"><label>Tipo</label><select id="fTipo"><option value="">Todos</option>
-        <option value="credenciadora" ${tipo === 'credenciadora' ? 'selected' : ''}>Credenciadora</option>
-        <option value="final" ${tipo === 'final' ? 'selected' : ''}>Final Nacional</option></select></div>
+        ${ufs.map(u => `<option value="${esc(u)}" ${u === uf ? 'selected' : ''}>${esc(u)}</option>`).join('')}</select></div>
       <button class="btn sec sm" onclick="navegar('#/provas')">Limpar filtros</button>
     </div>
-    ${blocoAgenda()}
-    ${!lista.length ? vazio('Nenhuma prova com esses filtros.') : ''}
-    ${futuras.length ? `<h3 class="mt">Próximas provas <span class="mini fraco">(${futuras.length})</span></h3>
-      <div class="grid g3">${futuras.map(cartaoProva).join('')}</div>` : ''}
-    ${passadas.length ? `<h3 class="mt">Provas realizadas <span class="mini fraco">(${passadas.length})</span></h3>
-      <div class="grid g3">${passadas.map(cartaoProva).join('')}</div>` : ''}
+  </div>
+
+  <section class="sec">
+    <div class="sec-cab">
+      <h2>A realizar <span class="mini fraco">(${futuras.length})</span></h2>
+    </div>
+    ${futuras.length ? `<div class="lista-futuras">${futuras.map(cartaoFutura).join('')}</div>`
+      : `<div class="card mini fraco">Nenhuma etapa a realizar nesta temporada.</div>`}
+  </section>
+
+  ${passadas.length ? `<section class="sec">
+    <div class="sec-cab"><h2>Realizadas <span class="mini fraco">(${passadas.length})</span></h2></div>
+    <div class="grid g3">${passadas.map(cartaoFreio).join('')}</div>
+  </section>` : ''}`;
+
+  const fc = $('#fCiclo'), fu = $('#fUf');
+  const trocar = () => {
+    const p = new URLSearchParams();
+    if (fc && fc.value) p.set('ciclo', fc.value);
+    if (fu && fu.value) p.set('uf', fu.value);
+    navegar('#/provas' + (p.toString() ? '?' + p : ''));
+  };
+  if (fc) fc.onchange = trocar;
+  if (fu) fu.onchange = trocar;
+}
+
+/* provedor do nome do núcleo, quando a prova veio do portal */
+function nucleoDaProva(p) {
+  if (!p.eventoId) return '';
+  const e = (S.eventos || []).find(x => x.id === p.eventoId);
+  if (!e) return '';
+  const n = (S.nucleos || []).find(x => x.id === e.nucleoId);
+  return n ? n.nome : '';
+}
+
+/* cartão de prova já realizada — abre o resultado quando existe */
+function cartaoFreio(p) {
+  const nuc = nucleoDaProva(p);
+  const interno = p.aberta
+    ? `<a class="cf-acao" href="#/prova/${p.eventoId}">Ver resultado →</a>`
+    : `<span class="cf-acao fraco">${p.eventoId ? 'Sem resultado publicado' : 'Resultado no site da ABCCC'}</span>`;
+  return `<div class="cartao-neg cf">
+    <div class="cf-topo"><span class="cf-tipo">Freio do Proprietário</span>
+      <span class="selo selo-ok">Realizada</span></div>
+    <h4>${esc(p.cidade)}${p.uf ? '/' + esc(p.uf) : ''}</h4>
+    <div class="cf-data">${esc(dataBR(p.data))}</div>
+    ${nuc ? `<div class="mini fraco">${esc(nuc)}</div>` : ''}
+    ${interno}
   </div>`;
-  ['fCiclo', 'fUf', 'fTipo'].forEach(id => {
-    $('#' + id).onchange = () => {
-      const p = new URLSearchParams();
-      const v = { fCiclo: ciclo, fUf: uf, fTipo: tipo };
-      v[id] = $('#' + id).value;
-      if (v.fCiclo) p.set('ciclo', v.fCiclo);
-      if (v.fUf) p.set('uf', v.fUf);
-      if (v.fTipo) p.set('tipo', v.fTipo);
-      navegar('#/provas' + (p.toString() ? '?' + p : ''));
-    };
-  });
+}
+
+/* ETAPA FUTURA — estética própria: faixa dourada com a data em destaque e
+   contagem de dias, sem o cartão cinza de "sem conteúdo". */
+function cartaoFutura(p) {
+  const dias = Math.max(0, Math.round(
+    (Date.parse(p.data + 'T12:00:00') - Date.parse(hojeISO() + 'T12:00:00')) / 86400000));
+  const quando = dias === 0 ? 'hoje' : dias === 1 ? 'amanhã' : `em ${dias} dias`;
+  const dd = p.data.slice(8, 10), mm = p.data.slice(5, 7);
+  const MES = ['jan','fev','mar','abr','mai','jun','jul','ago','set','out','nov','dez'];
+  return `<div class="fut">
+    <div class="fut-data"><b>${dd}</b><span>${MES[Number(mm) - 1] || ''}</span></div>
+    <div class="fut-meio">
+      <b>${esc(p.cidade)}${p.uf ? '/' + esc(p.uf) : ''}</b>
+      <span>Freio do Proprietário${p.eventoId ? ' · inscrições abertas' : ''}</span>
+    </div>
+    <div class="fut-quando">${quando}</div>
+  </div>`;
 }
 
 /* ---------------- TELA DA PROVA ---------------- */
@@ -6757,7 +6832,65 @@ function mapaSVG(provas, ciclo) {
 /* ---------------- dados: uma lista única de provas ---------------- */
 /* Devolve as provas do ciclo escolhido com: cidade, uf, data, feita (bool),
    eventoId (só quando há prova cadastrada e com resultado) e o rótulo. */
+/* =====================================================================
+   FONTE ÚNICA — PROVAS DO FREIO DO PROPRIETÁRIO
+
+   O mapa e a aba Provas leem DESTA função, então mostram exatamente a
+   mesma lista. Regra do dono: só entra prova do Freio do Proprietário
+   (tipo 'freio'). Credenciadora, parafreio e final têm telas próprias e
+   não podem aparecer no mapa do freio.
+   ===================================================================== */
+function provasDoFreio(ciclo) {
+  const norm = s => String(s || '').toLowerCase().normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '').replace(/[^a-z ]/g, '').trim();
+  const itens = [];
+  const jaTem = (cidade, data) => itens.some(x =>
+    norm(x.cidade) === norm(cidade) &&
+    Math.abs(Date.parse(x.data + 'T12:00:00') - Date.parse(String(data).slice(0,10) + 'T12:00:00'))
+      <= 3 * 86400000);
+  const temResultado = new Set((S.inscricoes || []).map(i => i.eventoId));
+  const hoje = hojeISO();
+
+  /* 1) prova cadastrada no portal (é a que tem resultado) */
+  (S.eventos || []).forEach(e => {
+    if (!e.dataInicio) return;
+    if (String(e.ciclo || '') !== String(ciclo)) return;
+    if (e.tipo !== 'freio') return;
+    const cidade = e.cidade || e.local || '';
+    if (!cidade || jaTem(cidade, e.dataInicio)) return;
+    const feita = String(e.dataInicio) <= hoje;
+    itens.push({
+      cidade, uf: e.uf || '', data: String(e.dataInicio).slice(0, 10),
+      feita, aberta: feita && temResultado.has(e.id),
+      eventoId: e.id, nome: e.nome || 'Freio do Proprietário',
+      tipo: 'freio', doPortal: true
+    });
+  });
+
+  /* 2) calendário oficial da ABCCC */
+  (S.calendario || []).forEach(x => {
+    if (!x.data) return;
+    const cicloDoItem = x.ciclo || String(x.data).slice(0, 4);
+    if (String(cicloDoItem) !== String(ciclo)) return;
+    if (x.tipo !== 'freio') return;                 /* só o freio */
+    if (!x.cidade || jaTem(x.cidade, x.data)) return;
+    itens.push({
+      cidade: x.cidade, uf: x.uf || (GEO_CIDADES[x.cidade] || {}).uf || '',
+      data: String(x.data).slice(0, 10), feita: String(x.data) < hoje,
+      aberta: false, eventoId: null,
+      nome: 'Freio do Proprietário', tipo: 'freio', doPortal: false
+    });
+  });
+
+  return itens.sort((a, b) => String(a.data).localeCompare(String(b.data)));
+}
+
 function mapaProvas(ciclo) {
+  /* mesma lista da aba Provas — uma fonte só */
+  return provasDoFreio(ciclo);
+}
+
+function mapaProvasAntigo(ciclo) {
   const hoje = hojeISO();
   const itens = [];
   /* A MESMA prova aparece em duas fontes com 1 dia de diferença: o evento
@@ -11138,6 +11271,9 @@ function fichaGravar() {
 /* =============== 2. BANNERS — publicidade rotativa =============== */
 
 const BANNER_POSICOES = [
+  ['home1', 'Home — entre Ranking e Mapa', 'Só na página inicial'],
+  ['home2', 'Home — entre Mapa e Gráfico', 'Só na página inicial'],
+  ['home3', 'Home — abaixo do Gráfico', 'Só na página inicial'],
   ['topo', 'Faixa do topo', 'Acima do conteúdo, em todas as páginas'],
   ['listas', 'Entre listas', 'No meio das listas de ranking e competidores'],
   ['lateral', 'Lateral', 'Coluna direita em telas grandes'],
@@ -11495,6 +11631,7 @@ async function maestroLerArquivo(arquivo) {
 function adIdentidade() {
   const logo = (S.config && S.config.logo) || '';
   const letra = (S.config && S.config.logoLetra) || 'F';
+  const fotoHero = (S.config && S.config.fotoHero) || '';
   return `
   <div class="card">
     <h3>Logo do portal</h3>
@@ -11523,7 +11660,71 @@ function adIdentidade() {
         </div>
       </div>
     </div>
+  </div>
+
+  <div class="card mt">
+    <h3>Foto do cabeçalho da página inicial</h3>
+    <p class="mini fraco" style="margin-top:-6px">É a fotografia grande atrás do nome do portal na home. Use uma foto de prova, deitada (paisagem), pelo menos 1600 px de largura. Sem foto cadastrada, o portal usa a imagem que já vem com ele.</p>
+    <div class="grid g2 mt">
+      <div>
+        <div class="campo"><label>Arquivo da foto</label>
+          <input id="fhFile" type="file" accept="image/jpeg,image/png,image/webp">
+          <span class="dica">Até 700 KB. Fica guardada na base do portal.</span></div>
+        <div class="campo mt-sm"><label>Ou o endereço (URL) da foto</label>
+          <input id="fhUrl" value="${esc(fotoHero.startsWith('data:') ? '' : fotoHero)}" placeholder="https://..."></div>
+        <div class="linha mt-sm">
+          <button class="btn verde" onclick="fotoHeroSalvar()">Salvar foto</button>
+          <button class="btn sec" onclick="fotoHeroRemover()">Voltar à foto original</button>
+        </div>
+      </div>
+      <div>
+        <div class="mini fraco" style="margin-bottom:6px">Prévia (como fica na home)</div>
+        <div class="previa-hero" style="background-image:url(${esc(fotoHero || FOTO_HERO)})">
+          <span>Freio do Proprietário</span>
+        </div>
+      </div>
+    </div>
   </div>`;
+}
+
+function fotoHeroSalvar() {
+  const url = (($('#fhUrl') || {}).value || '').trim();
+  const arq = $('#fhFile');
+  const aplicar = (valor) => {
+    S.config = S.config || {};
+    if (valor) S.config.fotoHero = valor;
+    const fim = (msg) => { toast(msg); render(); };
+    if (typeof apiDisponivel === 'function' && apiDisponivel()) {
+      salvarConfigServidor({ foto_hero: valor || null })
+        .then(() => { salvar(); fim('Foto do cabeçalho salva no servidor.'); })
+        .catch(e => toast('Falha ao salvar a foto: ' + e.message, 'erro'));
+      return;
+    }
+    salvar(); fim('Foto salva neste navegador.');
+  };
+  if (arq && arq.files && arq.files[0]) {
+    const f = arq.files[0];
+    if (f.size > 700 * 1024) { toast('Imagem acima de 700 KB. Reduza antes de enviar.', 'erro'); return; }
+    const l = new FileReader();
+    l.onload = () => aplicar(String(l.result));
+    l.onerror = () => toast('Não consegui ler a imagem.', 'erro');
+    l.readAsDataURL(f);
+    return;
+  }
+  aplicar(url || null);
+}
+
+function fotoHeroRemover() {
+  S.config = S.config || {};
+  delete S.config.fotoHero;
+  const fim = (msg) => { toast(msg); render(); };
+  if (typeof apiDisponivel === 'function' && apiDisponivel()) {
+    salvarConfigServidor({ foto_hero: null })
+      .then(() => { salvar(); fim('Foto original restaurada.'); })
+      .catch(e => toast('Falha: ' + e.message, 'erro'));
+    return;
+  }
+  salvar(); fim('Foto original restaurada.');
 }
 
 function logoSalvar() {
@@ -12735,6 +12936,7 @@ const ICONES_MENU = {
   competidores: '<circle cx="12" cy="8" r="3.5"/><path d="M4.5 21c0-4.1 3.4-6.5 7.5-6.5s7.5 2.4 7.5 6.5"/>',
   jurados: '<circle cx="12" cy="7" r="3"/><path d="M9 21v-5l3-2 3 2v5"/><path d="M4 10l2-4M20 10l-2-4"/>',
   noticias: '<rect x="3" y="5" width="18" height="14" rx="1.5"/><path d="M7 9h6M7 13h6M7 17h4M17 9v8"/>',
+  videos: '<circle cx="12" cy="12" r="9"/><path d="M10.2 8.6v6.8l5.8-3.4z" fill="currentColor" stroke="none"/>',
   mais: '<path d="M4 7h16M4 12h16M4 17h16"/>',
   estatisticas: '<path d="M4 19V9M10 19V5M16 19v-6M22 19H2"/><circle cx="10" cy="5" r="1.2"/>',
   'meus-cavalos': '<path d="M4 6h16v12H4z"/><path d="M8 10h8M8 14h5"/>',
@@ -12751,6 +12953,7 @@ const NOMES_ICONES = {
   provas: 'Provas (calendário)', credenciadoras: 'Credenciadoras (pino)',
   cavalos: 'Cavalos', competidores: 'Competidores (pessoa)',
   jurados: 'Jurados', noticias: 'Notícias (jornal)',
+  videos: 'Vídeos (play)',
   mais: 'Mais (três linhas — abre o menu)',
   estatisticas: 'Estatísticas (barras)', 'meus-cavalos': 'Meus cavalos (ficha)',
   'como-funciona': 'Como funciona (interrogação)', busca: 'Busca (lupa)',
@@ -12860,6 +13063,15 @@ function menuInferiorHTML(rotaAtual) {
   return `<nav class="menu-baixo" aria-label="Navegação principal">${links}</nav>`;
 }
 
+/* clique no "Mais" da barra do rodapé abre a gaveta — delegado, então
+   sobrevive à barra ser refeita. */
+function cliqueDoMais(ev) {
+  const alvo = ev.target && ev.target.closest && ev.target.closest('[data-abre-mais]');
+  if (!alvo) return;
+  ev.preventDefault();
+  if (typeof abrirGaveta === 'function') abrirGaveta(true);
+}
+
 /* Coloca a barra no documento e ajusta o rodapé para ela não cobrir conteúdo.
    Chamada no fim de cada render (a barra acompanha a troca de página). */
 function montarMenuInferior(rota) {
@@ -12879,13 +13091,12 @@ function montarMenuInferior(rota) {
     }
     /* o botão "Mais" abre a gaveta; a gaveta já sabe fechar sozinha ao
        escolher um item e no Esc */
-    const mais = nav.querySelector('[data-abre-mais]');
-    if (mais) {
-      mais.onclick = (ev) => {
-        ev.preventDefault();
-        if (typeof abrirGaveta === 'function') abrirGaveta(true);
-      };
-    }
+    /* `onclick` direto não bastava: `ligarGaveta()` roda antes desta
+       função e agora ainda reescreve a barra em alguns casos. O listener
+       delegado no documento vale para qualquer barra que exista, agora ou
+       depois. */
+    document.removeEventListener('click', cliqueDoMais);
+    document.addEventListener('click', cliqueDoMais);
     document.body.classList.add('com-menu-baixo');
   } catch (e) { /* visualizador restrito não pode impedir a tela */ }
 }
@@ -13022,10 +13233,26 @@ header.topo{
   backdrop-filter:none;
 }
 header.topo::after{content:none}
+/*o cabeçalho das páginas internas é o MESMO da home, 50% mais fino:
+  a barra tem 29px de altura e a logo 32px (metade dos 64 da home).*/
 .topo-in{
-  gap:10px;height:58px;
+  gap:9px;height:29px;
   display:flex;align-items:center;
+  /* a logo é maior que a barra: o padding deixa ela respirar sem
+     empurrar o conteúdo */
+  padding:0;
 }
+header.topo{min-height:29px}
+header.topo .marca{gap:7px}
+header.topo .marca .ferro-logo,
+header.topo .marca .ferro{height:25px;width:auto}
+header.topo .marca .cm-nome{font-size:10px;letter-spacing:.08em}
+header.topo .marca .cm-barras{height:2px;min-width:86px;max-width:120px}
+header.topo .marca .cm-barras i{height:2px}
+header.topo .cab-ic{width:30px;height:30px}
+header.topo .cab-ic svg{width:17px;height:17px}
+header.topo .btn-gaveta{width:30px;height:30px}
+header.topo .btn-gaveta .trilha{width:15px;height:1.6px}
 .marca{
   display:flex;align-items:center;gap:10px;
   font-family:var(--sans);font-weight:800;font-size:14px;
@@ -14473,12 +14700,56 @@ main>.wrap>*:nth-child(n+4){animation-delay:.08s}
 
 `;
 
+const TEMA_EXTRA = `
+.previa-hero{
+  min-height:110px;border-radius:11px;border:1px solid var(--linha);
+  background-size:cover;background-position:center 46%;
+  display:flex;align-items:flex-end;padding:10px;
+  color:#fff;font-weight:800;font-size:12px;
+  text-shadow:0 1px 6px rgba(0,0,0,.8);
+}
+/* ================= PROVAS DO FREIO (aba Provas) ================= */
+.lista-futuras{display:flex;flex-direction:column;gap:8px}
+.fut{
+  display:flex;align-items:center;gap:12px;
+  background:var(--card,#fff);border:1px solid var(--linha);
+  border-radius:12px;padding:10px 12px;min-width:0;
+  box-shadow:0 1px 0 rgba(16,26,43,.04);
+}
+.fut-data{
+  flex:0 0 auto;width:52px;text-align:center;
+  border-right:2px solid var(--ouro,#b8862b);padding-right:10px;
+  display:flex;flex-direction:column;line-height:1;
+}
+.fut-data b{font-size:21px;font-weight:800;letter-spacing:-.02em;color:var(--marinho,#142a44)}
+.fut-data span{font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.1em;color:#8a6a2a;margin-top:3px}
+.fut-meio{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:2px}
+.fut-meio b{font-size:14px;font-weight:700;color:var(--marinho,#142a44);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fut-meio span{font-size:11px;color:#6b7280}
+.fut-quando{
+  flex:0 0 auto;font-size:10.5px;font-weight:700;text-transform:uppercase;
+  letter-spacing:.06em;color:#8a6a2a;background:rgba(184,134,43,.1);
+  border:1px solid rgba(184,134,43,.25);border-radius:99px;padding:5px 9px;white-space:nowrap;
+}
+.cartao-neg.cf{display:flex;flex-direction:column;gap:6px}
+.cf-topo{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.cf-tipo{font-size:10px;font-weight:800;text-transform:uppercase;letter-spacing:.1em;color:#8a6a2a}
+.cf h4{margin:0;font-size:16px}
+.cf-data{font-size:12px;font-weight:700;color:var(--marinho,#142a44)}
+.cf-acao{margin-top:auto;font-size:12px;font-weight:700;color:#1f4e79;text-decoration:none}
+.cf-acao.fraco{color:#8a94a3;font-weight:600}
+/* ================= BANNERS NA HOME ================= */
+.banner-home{display:block;margin:14px 0}
+@media(min-width:900px){.banner-home{margin:18px 0}}
+`;
+
 /* Aplica o tema depois do CSS da base (que é injetado no boot). */
 function injetarTema() {
   if (document.getElementById('tema-freio')) return;
   const st = document.createElement('style');
   st.id = 'tema-freio';
-  st.textContent = TEMA_FONTES + TEMA;
+  st.textContent = TEMA_FONTES + TEMA + TEMA_EXTRA;
   document.head.appendChild(st);
 }
 
