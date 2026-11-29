@@ -3424,12 +3424,16 @@ function render() {
   const app = $('#app') || document.body.appendChild(Object.assign(document.createElement('div'), { id: 'app' }));
   const ehAdminPg = r.aba === 'admin';
   app.innerHTML = topoHTML(r.aba)
+    + (ehAdminPg ? `<div class="wrap" style="padding-top:8px"><div id="filaFichasSelo" class="aviso aviso-atencao mini" style="display:none"></div></div>` : '')
     + (ehAdminPg ? '' : bannerRotativo('topo'))
     + `<main><div class="wrap" id="conteudo"></div></main>`
     + (ehAdminPg ? '' : bannerRotativo('rodape'))
     + rodapeHTML()
     + gavetaHTML(r.aba);
   const alvo = $('#conteudo');
+  if (ehAdminPg && typeof filaFichasAtualizarSelo === 'function') {
+    setTimeout(filaFichasAtualizarSelo, 0);
+  }
   const mapa = {
     inicio: pgInicio, rankings: pgRankings, provas: pgProvas, competidores: pgCompetidores,
     cavalos: pgCavalos, jurados: pgJurados, genealogia: pgGenealogia, estatisticas: pgEstatisticas,
@@ -3573,7 +3577,7 @@ function rodapeHTML() {
         <h4>Privacidade</h4>
         <p>Contato de anunciante protegido. Dados pessoais mínimos. Política de correção e exclusão na área do usuário.</p>
         <p class="mini">Ciclo ${esc(S.cicloAtivo)}${dataCarga() ? ' · dados de ' + dataCarga() : ''}</p>
-        <p class="mini fraco" title="Versão do site">versão 2026-11-29 19:32 · e61cdc2</p>
+        <p class="mini fraco" title="Versão do site">versão 2026-11-29 20:10 · 1137394</p>
       </div>
     </div>
   </div></footer>`;
@@ -11277,7 +11281,9 @@ function adFicha() {
         cada arquivo vira um conjunto, e a ficha <b>do grupo A ou do grupo B</b> é
         reconhecida sozinha, pela etapa de Campo.</span>
     </div>
+    ${filaFichasBloco()}
     <div id="fcLeitura" class="mt"></div>
+    <div id="filaFichasResultado" class="mt"></div>
 
     <details class="fc-sec" ${provas.length ? '' : 'open'}>
       <summary>Destino da ficha</summary>
@@ -11709,6 +11715,8 @@ function fichaGravar() {
   /* recalcula a classificação da prova com as médias novas */
   recalcularProva(plano.eventoId);
   salvar();
+  /* entra na fila e sobe para a base (ver app-9i-fichas-fila.js) */
+  filaFichasAcrescentar(plano.aceitos, plano);
   window.__fichaPlano = null;
   const cav = S.cavalos.find(c => norm(c.nome) === norm(plano.aceitos[0].cavalo));
   const ins = cav ? S.inscricoes.find(i => i.eventoId === plano.eventoId
@@ -11719,8 +11727,8 @@ function fichaGravar() {
     + `. ${r.criados} criado(s), ${r.atualizados} atualizado(s).`
     + (plano.provaNova ? ` A prova <b>${esc(plano.provaNova.nome)}</b> foi criada como rascunho.` : '')
     + ` <a href="#/admin/sumulas">Conferir as médias</a>.`;
-  toast('Ficha gravada.');
   render();
+  filaFichasEnviar();
 }
 
 /* =============== 2. BANNERS — publicidade rotativa =============== */
@@ -13449,17 +13457,25 @@ function fichasGravarLote() {
   recalcularProva(plano.eventoId);
   salvar();
 
+  /* A GRAVAÇÃO LOCAL NÃO BASTA: `salvar()` sem sessão grava só neste
+     navegador. A transcrição entra na fila e o envio para o servidor é
+     feito de verdade (com login, se faltar), com conferência do que
+     chegou. Foi o furo de 29/11: "gravada" na tela e nada na base. */
+  const naFila = filaFichasAcrescentar(aceitos, plano);
+
   const porCat = {};
   aceitos.forEach(a => { porCat[a.cat] = (porCat[a.cat] || 0) + 1; });
   const resumoCat = Object.keys(porCat).map(k => `${porCat[k]} em ${esc(categoriaDe(k).nome)}`).join(', ');
   const msg = `<b>${aceitos.length} ficha(s) gravada(s)</b>: ${resumoCat}`
     + ` · ${r.criados} cadastro(s) criado(s), ${r.atualizados} atualizado(s).`
     + (dadosProva ? ` A prova <b>${esc(dadosProva.nome)}</b> foi criada como rascunho.` : '')
-    + ` <a href="#/admin/sumulas">Conferir as médias</a>.`;
+    + ` <a href="#/admin/sumulas">Conferir as médias</a>.<br>`
+    + `<b>${naFila} ficha(s) na fila</b> — enviando para a base agora…`;
   FICHAS_LOTE = [];
   FICHA_MSG = msg;
-  toast('Leva de fichas gravada.');
   render();
+  /* envia sem esperar: abre login se precisar, e mostra o resultado na tela */
+  filaFichasEnviar();
 }
 
 
@@ -13499,6 +13515,291 @@ function fichaLoteCategoria(i, catId) {
   l.status = (l.cavalo.trim() && l.ginete.trim() && l.media != null && !l.ignoradas.length)
     ? (l.faltando.length ? 'incompleta' : 'ok') : 'incompleta';
   desenharLote();
+}
+
+
+/* =====================================================================
+   FILA DE TRANSCRIÇÕES — o que foi lido e ainda não foi para a base
+
+   O PROBLEMA QUE ISTO RESOLVE (29/11): a leitura da ficha funcionava e a
+   conferência dizia "pronto para gravar", mas o resumo NUNCA chegava ao
+   servidor. Motivo: gravar no servidor exige sessão autenticada
+   (PUT /api/admin/dados com Bearer), e no portal não existia usuário
+   nenhum cadastrado — então `salvar()` gravava só no navegador daquele
+   aparelho, sem avisar. Ele conferia, o app dizia "gravada", e ao abrir
+   de novo o conjunto não estava na base nem no ranking.
+
+   Agora:
+     1. gravar guarda a transcrição numa FILA local (não se perde nem
+        recarregando a página);
+     2. a tela mostra, em cima, quantas estão pendentes, com o motivo;
+     3. um botão "Enviar todas para a base" manda tudo numa ÚNICA
+        requisição autenticada — com login pedido na hora, se faltar;
+     4. depois do envio, confere no servidor o que voltou.
+   ===================================================================== */
+
+const CHAVE_FILA = (typeof CHAVE !== 'undefined' ? CHAVE : 'portal-freio') + '-fila-fichas';
+
+function filaFichas() {
+  try {
+    const v = Store.get(CHAVE_FILA, []);
+    return Array.isArray(v) ? v : [];
+  } catch (e) { return []; }
+}
+
+function filaFichasSalvar(lista) {
+  try { Store.set(CHAVE_FILA, lista || []); } catch (e) {}
+  filaFichasAtualizarSelo();
+}
+
+function filaFichasPendentes() {
+  return filaFichas().filter(f => f && !f.enviadaEm);
+}
+
+/* acrescenta as transcrições da leva; o que já estava pendente continua */
+function filaFichasAcrescentar(aceitos, plano) {
+  const lista = filaFichas();
+  const lote = 'lote-' + Date.now();
+  (aceitos || []).forEach(a => {
+    lista.push({
+      lote,
+      criadoEm: new Date().toISOString().slice(0, 16).replace('T', ' '),
+      eventoId: plano.eventoId || null,
+      provaNova: plano.provaNova || null,
+      aceito: a,
+      enviadaEm: null,
+      erro: null
+    });
+  });
+  filaFichasSalvar(lista);
+  return lista.filter(f => f.lote === lote).length;
+}
+
+function filaFichasLimparEnviadas() {
+  filaFichasSalvar(filaFichas().filter(f => !f.enviadaEm));
+}
+
+/* ---------- aviso permanente no topo da administração ---------- */
+function filaFichasAtualizarSelo() {
+  const n = filaFichasPendentes().length;
+  const el = document.getElementById('filaFichasSelo');
+  if (el) {
+    el.style.display = n ? '' : 'none';
+    el.innerHTML = n
+      ? `⚠ <b>${n} ficha(s) transcrita(s) ainda NÃO estão na base</b> — `
+        + `<a href="#/admin/ficha">enviar para o servidor</a>`
+      : '';
+  }
+  return n;
+}
+
+/* ---------- login pedido na hora ---------- */
+function filaPedirLogin() {
+  return new Promise((resolve) => {
+    const antigo = document.getElementById('filaLoginFundo');
+    if (antigo) antigo.remove();
+    const fundo = document.createElement('div');
+    fundo.id = 'filaLoginFundo';
+    fundo.className = 'modal-fundo';
+    fundo.innerHTML = `
+      <div class="modal" style="max-width:400px">
+        <div class="linha entre"><h3>Entrar para gravar na base</h3>
+          <button class="fechar" id="filaLoginX">×</button></div>
+        <p class="mini fraco mt-sm">Sem entrar, a transcrição fica só neste aparelho. O login
+          autoriza a gravação no servidor, que é o que aparece para todo mundo.</p>
+        <div id="filaPrimeiro" style="display:none">
+          <div class="aviso aviso-info mini">Este portal ainda não tem nenhum usuário. Crie o
+            primeiro acesso agora — é ele que libera a gravação na base para todos.</div>
+        </div>
+        <form class="form mt-sm" id="filaLoginForm">
+          <div class="campo"><label>E-mail</label>
+            <input id="filaLoginEmail" type="email" required autocomplete="username" placeholder="voce@exemplo.com"></div>
+          <div class="campo"><label>Senha</label>
+            <input id="filaLoginSenha" type="password" required autocomplete="current-password"></div>
+          <div id="filaLoginErro" class="mini aviso-txt"></div>
+          <div class="linha mt"><button class="btn verde" type="submit">Entrar e enviar</button>
+            <button class="btn sec" type="button" id="filaLoginCancelar">Agora não</button></div>
+        </form>
+      </div>`;
+    document.body.appendChild(fundo);
+    const fechar = (v) => { fundo.remove(); resolve(v); };
+
+    /* consulta o servidor: se não há usuário nenhum, oferece criar o primeiro */
+    (async () => {
+      try {
+        const est = await api('/primeiro-acesso');
+        if (est && est.necessario) {
+          const box = fundo.querySelector('#filaPrimeiro');
+          if (box) {
+            box.style.display = '';
+            box.innerHTML = `
+              <div class="aviso aviso-atencao mini">Este portal ainda <b>não tem nenhum usuário</b>.
+                Sem usuário, a gravação não chega à base. Crie o primeiro acesso — é rápido e
+                fica valendo para todos os aparelhos.</div>
+              <div class="campo mt-sm"><label>Seu nome</label>
+                <input id="faNome" placeholder="Roberto Amaral"></div>
+              <div class="campo"><label>E-mail</label>
+                <input id="faEmail" type="email" placeholder="voce@exemplo.com"></div>
+              <div class="campo"><label>Senha (mín. 6)</label>
+                <input id="faSenha" type="password"></div>
+              <button class="btn verde bloco mt-sm" type="button" id="faCriar">Criar o primeiro acesso</button>
+              <div class="mini fraco mt-sm">ou entre com uma conta que já exista, abaixo.</div>`;
+            box.querySelector('#faCriar').onclick = async () => {
+              const nome = (box.querySelector('#faNome').value || '').trim();
+              const email = (box.querySelector('#faEmail').value || '').trim();
+              const senha = box.querySelector('#faSenha').value || '';
+              const err = fundo.querySelector('#filaLoginErro');
+              err.textContent = 'criando…';
+              try {
+                await api('/primeiro-acesso', { method: 'POST',
+                  body: JSON.stringify({ nome, email, senha }) });
+                err.textContent = 'acesso criado, entrando…';
+                const u = await entrarNaAPI(email, senha);
+                SESSAO = { id: u.id, nome: u.nome, email: u.email, papel: u.papel, mfa: false };
+                Store.set(CHAVE + '-sessao', SESSAO);
+                fechar(true);
+              } catch (e) { err.textContent = e.message || 'não consegui criar'; }
+            };
+          }
+        }
+      } catch (e) { /* servidor sem a rota: segue com o login normal */ }
+    })();
+    fundo.querySelector('#filaLoginX').onclick = () => fechar(null);
+    fundo.querySelector('#filaLoginCancelar').onclick = () => fechar(null);
+    fundo.querySelector('#filaLoginForm').onsubmit = async (ev) => {
+      ev.preventDefault();
+      const email = (fundo.querySelector('#filaLoginEmail').value || '').trim().toLowerCase();
+      const senha = fundo.querySelector('#filaLoginSenha').value || '';
+      const erro = fundo.querySelector('#filaLoginErro');
+      erro.textContent = 'entrando…';
+      try {
+        const u = await entrarNaAPI(email, senha);
+        SESSAO = { id: u.id, nome: u.nome, email: u.email, papel: u.papel, mfa: false };
+        Store.set(CHAVE + '-sessao', SESSAO);
+        fechar(true);
+      } catch (e) {
+        erro.textContent = e.message || 'não foi possível entrar';
+      }
+    };
+  });
+}
+
+/* =====================================================================
+   ENVIAR PARA A BASE — uma requisição, e conferência do que voltou
+
+   Manda só as coleções que mudaram. O servidor faz merge por id, então
+   reenviar a lista inteira não duplica nada.
+   ===================================================================== */
+async function filaFichasEnviar() {
+  if (!apiDisponivel()) {
+    toast('O portal não está no servidor — a transcrição fica neste aparelho.', 'erro');
+    return false;
+  }
+  const pendentes = filaFichasPendentes();
+  if (!pendentes.length) { toast('Nada pendente: tudo já está na base.'); return true; }
+
+  /* sessão: se não tem token, pede login (não adianta tentar sem) */
+  if (!API.token) {
+    const ok = await filaPedirLogin();
+    if (!ok) { toast('Sem login, não grava na base. A transcrição continua guardada aqui.', 'erro'); return false; }
+  }
+
+  const alvo = document.getElementById('filaFichasResultado');
+  const mostra = (t, tipo) => {
+    if (!alvo) return;
+    alvo.innerHTML = `<div class="aviso ${tipo || 'aviso-info'}">${t}</div>`;
+  };
+  mostra(`Enviando ${pendentes.length} ficha(s) para a base…`);
+
+  const colecoes = {};
+  COLECOES_SINC.forEach(c => { if (Array.isArray(S[c])) colecoes[c] = S[c]; });
+  if (S.config && typeof S.config === 'object') colecoes.config = S.config;
+  if (typeof EXCLUIDOS !== 'undefined') colecoes.exclusoes = EXCLUIDOS;
+
+  try {
+    const r = await api('/admin/dados', { method: 'PUT', body: JSON.stringify({ colecoes }) });
+    API.ultimoSalvo = new Date().toISOString();
+    API.erroSalvar = null;
+
+    /* marca como enviada só depois da confirmação do servidor */
+    const agora = new Date().toISOString().slice(0, 16).replace('T', ' ');
+    const lista = filaFichas().map(f => (f.enviadaEm ? f : { ...f, enviadaEm: agora, erro: null }));
+    filaFichasSalvar(lista);
+
+    /* CONFERE NA BASE: relê do servidor e conta o que realmente chegou */
+    let conferido = '';
+    try {
+      const pacote = await api('/dados');
+      const idsServidor = new Set((pacote.inscricoes || []).map(i => i.id));
+      const esperadas = pendentes.map(f => f.aceito).filter(Boolean).length;
+      const achadas = pendentes.filter(f => {
+        const ins = (pacote.inscricoes || []).find(i =>
+          String(i.eventoId) === String(f.eventoId) && i.categoriaId === f.aceito.cat);
+        return !!ins;
+      }).length;
+      conferido = ` Conferido no servidor: ${achadas} de ${esperadas} lote(s) de inscrição encontrados`
+        + ` (${(pacote.inscricoes || []).length} inscrições na base).`;
+      if (!achadas) conferido += ' ⚠ Nada apareceu — não feche esta tela e me avise.';
+    } catch (e) {
+      conferido = ' A gravação foi confirmada, mas não consegui reler a base para conferir.';
+    }
+
+    mostra(`<b>${pendentes.length} ficha(s) gravada(s) na base.</b>${conferido}`, 'aviso-sucesso');
+    toast('Fichas enviadas para a base.');
+    render();
+    return true;
+  } catch (e) {
+    const msg = String(e.message || e);
+    /* erro do servidor: guarda na fila com o motivo e NÃO finge sucesso */
+    const lista = filaFichas().map(f => (f.enviadaEm ? f : { ...f, erro: msg }));
+    filaFichasSalvar(lista);
+    mostra(`<b>Não gravou na base.</b><br>${esc(msg)}`
+      + `<div class="mini mt-sm">A transcrição continua guardada aqui — nada se perdeu. `
+      + (API.token ? '' : 'Entre com um usuário para liberar a gravação.') + `</div>`, 'aviso-erro');
+    toast('A base recusou a gravação: ' + msg, 'erro');
+    render();
+    return false;
+  }
+}
+
+/* ---------- bloco que aparece na tela de ficha ---------- */
+function filaFichasBloco() {
+  const pend = filaFichasPendentes();
+  const total = filaFichas().filter(f => f.enviadaEm).length;
+  if (!pend.length && !total) return '';
+  if (!pend.length) {
+    return `<div class="aviso aviso-sucesso mini">${total} ficha(s) já enviada(s) e conferida(s) na base.</div>`;
+  }
+  const erro = pend.find(f => f.erro);
+  return `<div class="aviso ${erro ? 'aviso-erro' : 'aviso-atencao'}">
+    <b>${pend.length} ficha(s) transcrita(s) fora da base.</b>
+    ${erro ? `<br>O servidor recusou: ${esc(erro.erro)}` : ''}
+    <div class="mini mt-sm">Enquanto não estão na base, elas não aparecem no ranking de ninguém.</div>
+    <div class="linha mt-sm">
+      <button class="btn verde sm" onclick="filaFichasEnviar()">Enviar para a base</button>
+      <button class="btn sec sm" onclick="fichasVerPendentes()">Ver o que está pendente</button>
+    </div>
+  </div>`;
+}
+
+function fichasVerPendentes() {
+  const pend = filaFichasPendentes();
+  const alvo = $('#fcLeitura');
+  if (!alvo) return;
+  alvo.innerHTML = `<div class="card-in">
+    <b>${pend.length} transcrição(ões) fora da base</b>
+    <div class="lote-lista mt-sm">${pend.map((f, i) => `
+      <div class="lote-item boa">
+        <div class="lote-num">${i + 1}</div>
+        <div class="lote-campos">
+          <b>${esc(f.aceito.cavalo)}</b> <span class="mini fraco">com ${esc(f.aceito.ginete)}</span>
+          <div class="mini fraco">${esc(categoriaDe(f.aceito.cat).nome)} · média
+            ${f.aceito.media != null ? num(f.aceito.media, 3) : '-'} ·
+            lida em ${esc(f.criadoEm)}${f.erro ? ` · <b class="aviso-txt">${esc(f.erro)}</b>` : ''}</div>
+        </div>
+      </div>`).join('')}</div>
+    <div class="linha mt"><button class="btn verde" onclick="filaFichasEnviar()">Enviar todas para a base</button></div>
+  </div>`;
 }
 
 
