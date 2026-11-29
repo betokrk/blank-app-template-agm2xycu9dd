@@ -3005,6 +3005,7 @@ const MENU_GAVETA = [
     ['jurados', 'Jurados', 'jurados']
   ]},
   { grupo: 'Conteúdo', itens: [
+    ['videos', 'Vídeos', 'videos'],
     ['noticias', 'Notícias', 'noticias']
   ]}
 ];
@@ -3099,6 +3100,7 @@ function svgMenu(chave) {
     classificados: '<path d="M4 5h16v14H4z"/><path d="M8 9h8M8 13h5"/>',
     historia: '<path d="M4 5h9a3 3 0 0 1 3 3v11H7a3 3 0 0 1-3-3z"/><path d="M16 8h4v11h-4"/>',
     noticias: '<rect x="3" y="5" width="18" height="14" rx="1.5"/><path d="M7 9h6M7 13h6M7 17h4M17 9v8"/>',
+    videos: '<rect x="2.5" y="5" width="19" height="14" rx="4"/><path d="M10.5 9.2v5.6l4.6-2.8z"/>',
     sobre: '<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.6v.1"/>',
     generico: '<circle cx="12" cy="12" r="9"/><path d="M12 8v.1M12 11v5"/>'
   };
@@ -3197,7 +3199,7 @@ function rotaDaBarra() {
   const conhecidas = ['rankings', 'final', 'provas', 'credenciadoras', 'competidores',
     'cavalos', 'meus-cavalos', 'como-funciona', 'noticias', 'estatisticas',
     'jurados', 'genealogia', 'classificados', 'historia', 'sobre', 'busca',
-    'entrar', 'admin', 'prova', 'cavalo', 'competidor', 'jurado', 'conjunto', 'ciclo'];
+    'entrar', 'admin', 'prova', 'cavalo', 'competidor', 'jurado', 'conjunto', 'ciclo', 'videos'];
   if (!conhecidas.includes(primeira)) return '';
   let q = '';
   try { q = location.search || ''; } catch (e) { }
@@ -3241,7 +3243,7 @@ function tituloDaPagina(r) {
     inicio: '', rankings: 'Rankings', final: 'Final', provas: 'Provas',
     credenciadoras: 'Credenciadoras', competidores: 'Competidores',
     cavalos: 'Cavalos', 'meus-cavalos': 'Meus cavalos',
-    'como-funciona': 'Como funciona', noticias: 'Notícias',
+    'como-funciona': 'Como funciona', noticias: 'Notícias', videos: 'Vídeos',
     estatisticas: 'Estatísticas', jurados: 'Jurados', genealogia: 'Genealogia',
     classificados: 'Classificados', historia: 'História', sobre: 'Sobre',
     busca: 'Busca', entrar: 'Entrar'
@@ -3274,6 +3276,7 @@ function render() {
     inicio: pgInicio, rankings: pgRankings, provas: pgProvas, competidores: pgCompetidores,
     cavalos: pgCavalos, jurados: pgJurados, genealogia: pgGenealogia, estatisticas: pgEstatisticas,
     classificados: pgClassificados, historia: pgHistoria, noticias: pgNoticias, sobre: pgSobre,
+    videos: pgVideos,
     final: pgFinal, ciclo: pgCiclo,
     credenciadoras: pgCredenciadoras, 'meus-cavalos': pgMeusCavalos,
     'como-funciona': pgComoFunciona,
@@ -3281,8 +3284,11 @@ function render() {
     entrar: () => renderEntrar(),
     admin: pgAdmin, busca: pgBusca, conjunto: pgConjunto, sobre: pgSobre
   };
-  (mapa[r.aba] || pgInicio)(alvo, r);
+  /* /videos/<id> é o vídeo aberto: a tela de detalhe, não a grade */
+  if (r.aba === 'videos' && r.sub) { pgVideo(alvo, { params: { id: r.sub } }); }
+  else (mapa[r.aba] || pgInicio)(alvo, r);
   try { tituloDaPagina(r); } catch (e) { }
+  if (r.aba === 'videos' && typeof ligarVideos === 'function') ligarVideos();
   ligarNav();
   /* contabiliza a visita (página pública; o admin não infla a audiência) */
   if (!ehAdminPg && typeof analyticsRegistrar === 'function') {
@@ -3406,7 +3412,7 @@ function rodapeHTML() {
         <h4>Privacidade</h4>
         <p>Contato de anunciante protegido. Dados pessoais mínimos. Política de correção e exclusão na área do usuário.</p>
         <p class="mini">Ciclo ${esc(S.cicloAtivo)}${dataCarga() ? ' · dados de ' + dataCarga() : ''}</p>
-        <p class="mini fraco" title="Versão do site">versão 2026-11-29 10:30 · 75fbc41</p>
+        <p class="mini fraco" title="Versão do site">versão 2026-11-29 10:42 · ef5725f</p>
       </div>
     </div>
   </div></footer>`;
@@ -14332,6 +14338,125 @@ main>.wrap>*:nth-child(n+4){animation-delay:.08s}
 @media (min-width:1040px){
   .cab-hero .cab-in{padding-bottom:30px}
 }
+
+/* ===================== 60. VÍDEOS (estilo YouTube) =====================
+   Grade de cartões com miniatura grande e cantos arredondados, título em até
+   duas linhas, canal e data em cinza — o desenho que o dono pediu ("muito
+   parecido com o YouTube"). Player embutido do YouTube no detalhe. */
+.yt-sec{max-width:1180px}
+.yt-topo{
+  display:flex;align-items:flex-end;gap:16px;flex-wrap:wrap;margin-bottom:14px;
+}
+.yt-marca{display:flex;align-items:center;gap:11px;min-width:0}
+.yt-logo{
+  width:38px;height:27px;border-radius:8px;background:#ff0033;color:#fff;
+  display:grid;place-items:center;font-size:15px;flex:0 0 38px;
+  box-shadow:0 2px 6px rgba(255,0,51,.28);
+}
+.yt-marca h1{font-size:19px;margin:0;letter-spacing:-.02em}
+.yt-marca p{font-size:12px;color:var(--texto-fraco);margin:1px 0 0}
+.yt-busca{
+  margin-left:auto;display:flex;gap:0;min-width:220px;flex:1 1 260px;max-width:420px;
+}
+.yt-busca input{
+  flex:1;min-width:0;padding:9px 13px;border:1px solid var(--linha);
+  border-right:0;border-radius:999px 0 0 999px;font-size:13.5px;background:#fff;
+}
+.yt-busca input:focus{outline:0;border-color:var(--azul);box-shadow:0 0 0 3px rgba(0,66,254,.10)}
+.yt-busca button{
+  padding:9px 16px;border:1px solid var(--linha);border-radius:0 999px 999px 0;
+  background:var(--papel-2);font-size:13px;font-weight:700;cursor:pointer;color:var(--texto-medio);
+}
+.yt-busca button:hover{background:#eef1f6}
+.yt-chips{display:flex;gap:7px;flex-wrap:wrap;margin-bottom:16px}
+.yt-chips .chip{font-size:12.5px;padding:7px 13px}
+.yt-n{
+  font-size:10.5px;font-weight:700;background:rgba(0,0,0,.06);
+  border-radius:999px;padding:1px 6px;margin-left:5px;
+}
+.yt-chips .chip.on .yt-n{background:rgba(255,255,255,.22)}
+
+/* grade de cartões: 1 coluna no celular, 2 no tablet, 3 no desktop */
+.yt-grade{
+  display:grid;gap:22px 16px;
+  grid-template-columns:1fr;
+}
+@media (min-width:620px){ .yt-grade{grid-template-columns:repeat(2,minmax(0,1fr))} }
+@media (min-width:980px){ .yt-grade{grid-template-columns:repeat(3,minmax(0,1fr))} }
+
+.yt-card{
+  display:flex;flex-direction:column;gap:9px;text-decoration:none;color:inherit;
+  min-width:0;
+}
+.yt-thumb{
+  position:relative;display:block;border-radius:12px;overflow:hidden;
+  background:linear-gradient(135deg,#dfe5ee,#eef1f6);aspect-ratio:16/9;
+}
+.yt-thumb img{
+  width:100%;height:100%;object-fit:cover;display:block;
+  transition:transform .25s ease;
+}
+.yt-card:hover .yt-thumb img{transform:scale(1.04)}
+.yt-dur{
+  position:absolute;right:7px;bottom:7px;background:rgba(0,0,0,.82);color:#fff;
+  font-size:11px;font-weight:700;padding:2px 6px;border-radius:5px;
+  font-variant-numeric:tabular-nums;letter-spacing:.01em;
+}
+.yt-dur.sm{font-size:10px;padding:1px 5px}
+.yt-meta{display:flex;flex-direction:column;gap:2px;min-width:0}
+.yt-tit{
+  font-size:14px;font-weight:700;line-height:1.32;color:var(--texto);
+  display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;
+  overflow:hidden;
+}
+.yt-sub{font-size:12px;color:var(--texto-fraco);line-height:1.35}
+.yt-fonte{margin-top:20px;line-height:1.6}
+.yt-fonte a{color:var(--azul)}
+
+/* ---- vídeo aberto ---- */
+.yt-assistir{display:grid;gap:22px;grid-template-columns:1fr}
+@media (min-width:1000px){
+  .yt-assistir{grid-template-columns:minmax(0,1fr) 344px;align-items:start}
+}
+.yt-frame{
+  position:relative;border-radius:14px;overflow:hidden;background:#000;
+  aspect-ratio:16/9;
+}
+.yt-frame iframe{position:absolute;inset:0;width:100%;height:100%;border:0}
+.yt-tit-v{font-size:17px;line-height:1.35;margin:12px 0 10px;letter-spacing:-.01em}
+.yt-info{
+  display:flex;align-items:center;gap:11px;padding:11px 0;
+  border-top:1px solid var(--linha-2);border-bottom:1px solid var(--linha-2);
+  flex-wrap:wrap;
+}
+.yt-canal-ico{
+  width:36px;height:36px;border-radius:50%;background:var(--marinho);color:#fff;
+  display:grid;place-items:center;font-size:12px;font-weight:800;flex:0 0 36px;
+}
+.yt-info b{display:block;font-size:13.5px}
+.yt-info .btn{margin-left:auto}
+.yt-lado-tit{font-size:14px;margin:0 0 10px;color:var(--texto)}
+.yt-lado{display:flex;flex-direction:column;gap:11px}
+.yt-mini{display:flex;gap:9px;text-decoration:none;color:inherit;min-width:0}
+.yt-mini-thumb{
+  position:relative;flex:0 0 148px;border-radius:9px;overflow:hidden;
+  aspect-ratio:16/9;background:#e2e7ef;
+}
+.yt-mini-thumb img{width:100%;height:100%;object-fit:cover;display:block}
+.yt-mini-txt{display:flex;flex-direction:column;gap:1px;min-width:0}
+.yt-mini-txt b{
+  font-size:12.5px;line-height:1.3;font-weight:700;
+  display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;
+}
+.yt-mini-txt span{font-size:11px;color:var(--texto-fraco)}
+.yt-voltar{display:inline-block;margin-top:20px;font-size:13px;font-weight:600;color:var(--azul)}
+@media (max-width:600px){
+  .yt-marca h1{font-size:17px}
+  .yt-busca{order:3;max-width:none;flex-basis:100%}
+  .yt-mini-thumb{flex:0 0 126px}
+  .yt-info .btn{margin-left:0;width:100%;justify-content:center}
+}
+
 `;
 
 /* Aplica o tema depois do CSS da base (que é injetado no boot). */
@@ -14342,6 +14467,179 @@ function injetarTema() {
   st.textContent = TEMA_FONTES + TEMA;
   document.head.appendChild(st);
 }
+
+
+/* =====================================================================
+   VÍDEOS — "TV do Freio", no desenho do YouTube.
+
+   Grade de cartões com miniatura grande, título em duas linhas, canal,
+   data e duração no canto da miniatura. Ao abrir, o vídeo toca embutido
+   (youtube-nocookie), com a lista lateral e os dados do vídeo.
+   Ordenação: mais recentes primeiro, e filtros por ano e por busca.
+   Todos os vídeos vêm do canal oficial da ABCCC (Cavalo Crioulo Oficial).
+   ===================================================================== */
+
+function videosDoFreio() {
+  return (typeof VIDEOS_FREIO !== 'undefined' ? VIDEOS_FREIO : []).slice();
+}
+
+/* dd/mm/aaaa a partir do ISO */
+function dataCurtaBR(iso) {
+  if (!iso || iso.length < 10) return '';
+  return iso.slice(8, 10) + '/' + iso.slice(5, 7) + '/' + iso.slice(0, 4);
+}
+
+/* "há 2 anos" a partir da data — o YouTube mostra assim */
+function quandoPublicado(iso) {
+  if (!iso) return '';
+  const d = new Date(iso + 'T12:00:00');
+  const dias = Math.floor((Date.now() - d.getTime()) / 86400000);
+  if (dias < 1) return 'hoje';
+  if (dias === 1) return 'ontem';
+  if (dias < 30) return 'há ' + dias + ' dias';
+  const meses = Math.floor(dias / 30);
+  if (meses < 12) return 'há ' + meses + (meses === 1 ? ' mês' : ' meses');
+  const anos = Math.floor(dias / 365);
+  return 'há ' + anos + (anos === 1 ? ' ano' : ' anos');
+}
+
+/* miniatura: sempre a do YouTube; se falhar, fica o fundo do cartão */
+function miniaturaVideo(id) {
+  return 'https://i.ytimg.com/vi/' + id + '/hqdefault.jpg';
+}
+
+function cartaoVideo(v) {
+  return `<a class="yt-card" href="#/videos/${v.id}" aria-label="${esc(v.t)}">
+    <span class="yt-thumb">
+      <img src="${miniaturaVideo(v.id)}" alt="" loading="lazy">
+      ${v.dur ? `<span class="yt-dur">${esc(v.dur)}</span>` : ''}
+    </span>
+    <span class="yt-meta">
+      <span class="yt-tit">${esc(v.t)}</span>
+      <span class="yt-sub">Cavalo Crioulo Oficial</span>
+      <span class="yt-sub">${esc(quandoPublicado(v.d))}${v.d ? ' · ' + dataCurtaBR(v.d) : ''}</span>
+    </span>
+  </a>`;
+}
+
+/* ---------------- a tela ---------------- */
+function pgVideos(el, r) {
+  const todos = videosDoFreio().sort((a, b) => String(b.d).localeCompare(String(a.d)));
+  const anos = [...new Set(todos.map(v => String(v.d).slice(0, 4)))].sort().reverse();
+  const anoPedido = (r.params && r.params.ano) || '';
+  const busca = (r.params && r.params.q) || '';
+  const termo = busca ? norm(busca) : '';
+
+  let lista = todos;
+  if (anoPedido) lista = lista.filter(v => String(v.d).slice(0, 4) === anoPedido);
+  if (termo) {
+    lista = lista.filter(v => {
+      const alvo = norm(v.t + ' ' + v.d);
+      return termo.split(/\s+/).filter(Boolean).every(p => alvo.includes(p));
+    });
+  }
+
+  const chips = [
+    `<a class="chip ${!anoPedido ? 'on' : ''}" href="#/videos">Todos <span class="yt-n">${todos.length}</span></a>`,
+    ...anos.map(a => `<a class="chip ${anoPedido === a ? 'on' : ''}"
+      href="#/videos?ano=${a}">${a} <span class="yt-n">${todos.filter(v => String(v.d).slice(0, 4) === a).length}</span></a>`)
+  ].join('');
+
+  el.innerHTML = `<section class="sec yt-sec">
+    <div class="yt-topo">
+      <div class="yt-marca">
+        <span class="yt-logo">▶</span>
+        <div>
+          <h1>Vídeos do Freio</h1>
+          <p>Finais, etapas e podcasts do canal oficial da ABCCC</p>
+        </div>
+      </div>
+      <form class="yt-busca" onsubmit="return false">
+        <input id="ytBusca" type="search" placeholder="Buscar nos vídeos…" value="${esc(busca)}"
+               aria-label="Buscar nos vídeos">
+        <button type="button" id="ytBuscaBtn" aria-label="Buscar">Buscar</button>
+      </form>
+    </div>
+    <div class="yt-chips nao-imprimir">${chips}</div>
+    ${lista.length
+      ? `<div class="yt-grade">${lista.map(cartaoVideo).join('')}</div>`
+      : `<div class="vazio"><b>Nenhum vídeo encontrado</b><span>Tente outro ano ou outra palavra.</span></div>`}
+    <p class="mini fraco yt-fonte">
+      ${todos.length} vídeos do canal ${esc(VIDEOS_FONTE.canal)} ·
+      <a href="${VIDEOS_FONTE.url}" target="_blank" rel="noopener">abrir o canal</a> ·
+      coletados em ${esc(VIDEOS_FONTE.coletado)}
+    </p>
+  </section>`;
+}
+
+/* ---------------- um vídeo aberto (player + lista) ---------------- */
+function pgVideo(el, r) {
+  const id = (r.params && r.params.id) || r;
+  const todos = videosDoFreio().sort((a, b) => String(b.d).localeCompare(String(a.d)));
+  const v = todos.find(x => x.id === id);
+  if (!v) { el.innerHTML = `<section class="sec"><div class="vazio"><b>Vídeo não encontrado</b>
+    <span><a href="#/videos">Voltar para os vídeos</a></span></div></section>`; return; }
+
+  const outros = todos.filter(x => x.id !== id).slice(0, 12);
+  el.innerHTML = `<section class="sec yt-sec">
+    <div class="yt-assistir">
+      <div class="yt-player">
+        <div class="yt-frame">
+          <iframe src="https://www.youtube-nocookie.com/embed/${v.id}?rel=0&modestbranding=1"
+            title="${esc(v.t)}" allow="accelerometer; autoplay; clipboard-write; encrypted-media;
+            gyroscope; picture-in-picture" allowfullscreen loading="lazy"></iframe>
+        </div>
+        <h1 class="yt-tit-v">${esc(v.t)}</h1>
+        <div class="yt-info">
+          <span class="yt-canal-ico">CC</span>
+          <div>
+            <b>Cavalo Crioulo Oficial</b>
+            <span class="mini fraco">${esc(dataCurtaBR(v.d))}${v.v ? ' · ' + esc(v.v) + ' visualizações' : ''}</span>
+          </div>
+          <a class="btn sec sm" href="https://www.youtube.com/watch?v=${v.id}"
+             target="_blank" rel="noopener">Abrir no YouTube</a>
+        </div>
+      </div>
+      <aside class="yt-lado">
+        <h2 class="yt-lado-tit">Mais vídeos</h2>
+        ${outros.map(x => `<a class="yt-mini" href="#/videos/${x.id}">
+          <span class="yt-mini-thumb"><img src="${miniaturaVideo(x.id)}" alt="" loading="lazy">
+            ${x.dur ? `<span class="yt-dur sm">${esc(x.dur)}</span>` : ''}</span>
+          <span class="yt-mini-txt">
+            <b>${esc(x.t)}</b>
+            <span>Cavalo Crioulo Oficial</span>
+            <span>${esc(quandoPublicado(x.d))}</span>
+          </span>
+        </a>`).join('')}
+      </aside>
+    </div>
+    <a class="yt-voltar" href="#/videos">← Todos os vídeos</a>
+  </section>`;
+}
+
+/* busca dentro da aba: filtra sem redesenhar a página inteira */
+function ligarVideos() {
+  const campo = document.getElementById('ytBusca');
+  const btn = document.getElementById('ytBuscaBtn');
+  if (!campo) return;
+  const ir = () => {
+    const q = campo.value.trim();
+    navigate('#/videos' + (q ? '?q=' + encodeURIComponent(q) : ''));
+  };
+  campo.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); ir(); } };
+  if (btn) btn.onclick = ir;
+}
+
+
+/* =====================================================================
+   VÍDEOS DO FREIO DO PROPRIETÁRIO — canal Cavalo Crioulo Oficial (ABCCC)
+   Coletados em 29/11/2026. Só entram títulos com a palavra "proprietário"
+   (é o pedido do dono): finais, etapas, podcasts e transmissões.
+   Formato curto para caber no arquivo: id, título, data, duração, vistas.
+   ===================================================================== */
+const VIDEOS_FREIO = [{"id": "SscYVL79cgY","t": "Zick Souza - O Proprietário não quer mais brincar l PODCAST do Em Busca #112+1","d": "2026-10-22","dur": "1:22:02","v": "5.429 visualizações","s": 0},{"id": "aaeIj5mK0Dg","t": "FINAL NACIONAL FREIO PROPRIETÁRIO 2026 | AMADOR B, MASTER B e FEMININO | MANGUEIRA II","d": "2026-10-17","dur": "1:15:42","v": "7.056 visualizações","s": 0},{"id": "TamBIOPZX6w","t": "FINAL NACIONAL FREIO PROPRIETÁRIO 2026 | AMADOR A, MASTER A E SÊNIOR A | MANGUEIRA II","d": "2026-10-17","dur": "3:00:25","v": "9.511 visualizações","s": 0},{"id": "bgkzaAFSsqM","t": "FINAL NACIONAL FREIO PROPRIETÁRIO 2026| AMADOR A, MASTER A, SÊNIOR A, AMADOR B, MASTER B e FEMININA","d": "2026-10-17","dur": "8:30:22","v": "20.791 visualizações","s": 0},{"id": "pe92nqPX7Jo","t": "FINAL NACIONAL FREIO PROPRIETÁRIO 2026 | AMADOR B, MASTER B e FEMININO | MANGUEIRA I","d": "2026-10-16","dur": "2:31:13","v": "5.355 visualizações","s": 0},{"id": "kem8f4sufxo","t": "FINAL NACIONAL FREIO PROPRIETÁRIO 2026 | AMADOR A, MASTER A E SÊNIOR A | CAMPO I","d": "2026-10-16","dur": "6:07:54","v": "18.499 visualizações","s": 0},{"id": "Es1aXhhz3Po","t": "FINAL NACIONAL FREIO PROPRIETÁRIO 2026 | AMADOR A, MASTER A E SÊNIOR A | MANGUEIRA I","d": "2026-10-16","dur": "7:21:06","v": "18.074 visualizações","s": 0},{"id": "g8t65ajvyDI","t": "FREIO PROPRIETÁRIO 2026 | AMADOR B, MASTER B E FEMININA | AND., FIGURA, VSP E ESBARRADAS","d": "2026-10-15","dur": "11:55:00","v": "32.390 visualizações","s": 0},{"id": "w-XPPXAlqYE","t": "FREIO PROPRIETÁRIO 2026 | MASTER A E SÉNIOR A | ANDADURAS, FIGURA, VOLTA SOBRE PATAS E ESBARRADAS","d": "2026-10-14","dur": "10:32:26","v": "25.339 visualizações","s": 0},{"id": "fcURaWTwkxo","t": "FREIO PROPRIETÁRIO 2026 | AMADOR B | ANDADURAS, FIGURA, VOLTA SOBRE PATAS E ESBARRADAS","d": "2026-10-14","dur": "2:48:24","v": "15.201 visualizações","s": 0},{"id": "i4IZem0quCg","t": "FREIO PROPRIETÁRIO 2026 | AMADOR A | ANDADURAS, FIGURA, VOLTA SOBRE PATAS E ESBARRADAS","d": "2026-10-13","dur": "7:14:52","v": "23.430 visualizações","s": 0},{"id": "qJBt4M0q3EI","t": "EDSON RIBEIRO - FREIO DE OURO | AMADOR B | FREIO DO PROPRIETÁRIO 2025.","d": "2025-12-01","dur": "12:01","v": "957","s": 0},{"id": "dFM0T8UkAaI","t": "JÚLIA SMANIOTTO - FREIO DE OURO | FEMININO | FREIO PROPRIETÁRIO 2025.","d": "2025-11-28","dur": "11:40","v": "332","s": 0},{"id": "3ziZQnN2kio","t": "FREIO DO PROPRIETÁRIO - UMA PROVA DE FAMÍLIA E AMIGOS!","d": "2025-10-23","dur": "3:14","v": "528","s": 0},{"id": "17pYJNKxj3Y","t": "BRUNO LOEBENS - FREIO DE PRATA | PROPRIETÁRIO AMADORA A 2025.","d": "2025-10-22","dur": "23:03","v": "307","s": 0},{"id": "J5pmW7TC1nQ","t": "PAULO JUNIOR - FREIO DE BRONZE | PROPRIETARIO AMADOR A 2025.","d": "2025-10-22","dur": "24:22","v": "674","s": 0},{"id": "G39V2mmFZ7o","t": "FINAL NACIONAL FREIO PROPRIETÁRIO 2025 | FASE FINAL | SÁBADO | 18/10 | TARDE","d": "2025-10-18","dur": "7:52:26","v": "16.320 visualizações","s": 0},{"id": "b_jJqXz-3ig","t": "FINAL NACIONAL FREIO DO PROPRIETÁRIO | AMADOR B, MASTER B E FEMININO | MANGUEIRA I","d": "2025-10-17","dur": "2:14:26","v": "4.613 visualizações","s": 0},{"id": "RrMVlAUzvPk","t": "FINAL NACIONAL FREIO PROPRIETÁRIO 2025 | AMADOR B, MASTER B E FEMININO | QUINTA-FEIRA | 16/10","d": "2025-10-16","dur": "5:15:49","v": "9.441 visualizações","s": 0},{"id": "LB4WjwTgKPI","t": "FINAL NACIONAL FREIO PROPRIETÁRIO 2025 | AMADOR A | ANDADURAS, FIGURA, VSP E ESBARRADAS","d": "2025-10-14","dur": "6:38:13","v": "13.764 visualizações","s": 0},{"id": "7NHyzak6d4g","t": "MELHOR MÉDIA DE MANGUEIRA I (MASTER B) DO FREIO PROPRIETÁRIO 2024.","d": "2024-10-26","dur": "0:26","v": "1.136 visualizações","s": 0},{"id": "z62mf8nhrcU","t": "MELHOR MÉDIA DE MANGUEIRA II (MASTER B) DO FREIO PROPRIETÁRIO 2024.","d": "2024-10-26","dur": "0:24","v": "3.439 visualizações","s": 0},{"id": "8xTEO9cjiRY","t": "MELHOR MÉDIA DE MANGUEIRA II (FEMININO) DO FREIO PROPRIETÁRIO 2024.","d": "2024-10-24","dur": "0:20","v": "7.377 visualizações","s": 0},{"id": "JSlqtMHC9ic","t": "MELHOR MÉDIA DE MANGUEIRA I (FEMININO) DO FREIO PROPRIETÁRIO 2024.","d": "2024-10-24","dur": "0:21","v": "1.390 visualizações","s": 0},{"id": "SR01lbQug80","t": "MELHOR MÉDIA DE MANGUEIRA I (FEMININO) DO FREIO PROPRIETÁRIO 2024.","d": "2024-10-23","dur": "0:25","v": "4.406 visualizações","s": 0},{"id": "0mQZqjmjDDw","t": "MELHOR MÉDIA DE FIGURA (MASTER B) DO FREIO PROPRIETÁRIO 2024.","d": "2024-10-19","dur": "1:42","v": "179","s": 0},{"id": "CBlX2uUq8_Q","t": "MELHOR MÉDIA DE MANGUEIRA II (AMADOR B) DO FREIO PROPRIETÁRIO 2024.","d": "2024-10-18","dur": "0:22","v": "19.931 visualizações","s": 0},{"id": "3lGwaxytzr0","t": "MELHOR MÉDIA DE VOLTA SOBRE PATAS E ESBARRADAS (AMADOR B) DO FREIO PROPRIETÁRIO 2024.","d": "2024-10-16","dur": "0:45","v": "665","s": 0},{"id": "sV05eNYVY-Y","t": "MELHOR MÉDIA DE ANDADURA (AMADOR B) DO FREIO PROPRIETÁRIO 2024.","d": "2024-10-15","dur": "1:31","v": "195","s": 0},{"id": "sYgxUCYu5XE","t": "MELHOR MÉDIA DE VOLTA SOBRE PATAS E ESBARRADAS (MASTER A) DO FREIO PROPRIETÁRIO 2024.","d": "2024-10-13","dur": "0:48","v": "486","s": 0},{"id": "DaPBFRJsqa8","t": "MELHOR MÉDIA DE MANGUEIRA II (MASTER A) DO FREIO PROPRIETÁRIO 2024.","d": "2024-10-13","dur": "0:53","v": "746","s": 0},{"id": "T06HU6Ac6jo","t": "MELHOR MÉDIA DE CAMPO I (MASTER A) DO FREIO PROPRIETÁRIO 2024.","d": "2024-10-12","dur": "0:59","v": "682","s": 0},{"id": "JPf-v0qlsi8","t": "MELHOR MÉDIA DE MANGUEIRA II (AMADOR A) DO FREIO PROPRIETÁRIO 2024","d": "2024-10-09","dur": "0:57","v": "1.003 visualizações","s": 0},{"id": "z9fKvr6wTCc","t": "MELHOR MÉDIA DE VOLTA SOBRE PATAS E ESBARRADAS (AMADOR A) DO FREIO PROPRIETÁRIO 2024.","d": "2024-10-08","dur": "1:00","v": "1.659 visualizações","s": 0},{"id": "nOBjTcj_fPk","t": "Freio do Proprietário 2024 | Amador B, Master B e Feminino | -AND./ FIG./ VSP. E ESB.- | 26/09/2024","d": "2024-09-26","dur": "11:55:00","v": "23.936 visualizações","s": 0},{"id": "u2WtVHWMenw","t": "Final do Freio do Proprietário 2023 - And/Fig/VSP/Esb - 29/09/2023 – Categoria Feminino","d": "2023-09-29","dur": "3:03:16","v": "6.885 visualizações","s": 0},{"id": "0D2v3VGxdJc","t": "Final do Freio do Proprietário 2023 - And/Fig/VSP/Esb - 27/09/2023 – Quarta-feira - Amador A","d": "2023-09-27","dur": "0:07","v": "1.531 visualizações","s": 0},{"id": "XmoA_apjNuI","t": "Hendrick Platte - Freio de Ouro Master \\\"A\\\" no Freio do Proprietário 2022","d": "2023-01-20","dur": "20:05","v": "734","s": 0},{"id": "fT6WgPyf4oo","t": "Valentina Jardim - Freio de Ouro Feminino no Freio do Proprietário 2022","d": "2023-01-09","dur": "12:02","v": "1.060 visualizações","s": 0},{"id": "fSLBbpYFfio","t": "José Altamir Carvalho - Freio de Prata Master \\\"B\\\" no Freio do Proprietário 2022","d": "2022-12-31","dur": "11:18","v": "338","s": 0},{"id": "nGP64mKeFWY","t": "Final do Freio do Proprietário 2021 – Fase Final das Categorias A –  06/02/2022","d": "2022-02-06","dur": "4:36:56","v": "9.995 visualizações","s": 0},{"id": "-BuEr4urojY","t": "Freio do Proprietário (todas as categorias) - Fase Final","d": "2019-09-29","dur": "7:29:36","v": "3.848 visualizações","s": 0},{"id": "f8ImAt4WzfE","t": "Freio do Proprietário (todas as categorias) - Mangueira I","d": "2019-09-28","dur": "5:04:56","v": "3.895 visualizações","s": 0},{"id": "on9FBAMKO7k","t": "Freio do Proprietário (Master e Feminino B) - Andaduras, Figura, VSP e Esbarradas","d": "2019-09-27","dur": "2:40:13","v": "2.296 visualizações","s": 0},{"id": "cpQ8DLSxxH0","t": "Freio do Proprietário (Amador B) - Andaduras, Figura, VSP e Esbarradas","d": "2019-09-26","dur": "2:08:23","v": "2.911 visualizações","s": 0}];
+const VIDEOS_FONTE = { canal: 'Cavalo Crioulo Oficial (ABCCC)',
+  url: 'https://www.youtube.com/@cavalocrioulooficial', coletado: '29/11/2026' };
 
 </script>
 <script>
