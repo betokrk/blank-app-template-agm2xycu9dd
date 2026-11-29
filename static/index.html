@@ -1088,6 +1088,23 @@ function gerarBase() {
   /* jurados oficiais da ABCCC (lista pública, extraída do site).
      Entram na base para aparecerem sem depender do banco; o que o painel
      cadastrar depois é mesclado por cima pelo `juntarDados`. */
+/* Tipo de prova do calendário. A ABCCC publica o tipo em texto livre
+   ("Credenciadora Mista", "Freio do Proprietário", "Parafreio"…). O portal
+   precisa saber qual é credenciadora DE VERDADE — o dono foi explícito:
+   "finais e ranking não podem ser consideradas provas credenciadoras".
+   Usada no seed E na leitura do banco (que gravou 'credenciadora' em tudo
+   antes desta correção). */
+function tipoCalendario(bruto) {
+  const s = norm(String(bruto || ''));
+  if (!s) return 'credenciadora';
+  if (s.includes('final')) return 'final';
+  if (s.includes('ranking')) return 'ranking';
+  if (s.includes('credenciadora')) return 'credenciadora';
+  if (s.includes('parafreio')) return 'parafreio';
+  if (s.includes('freio')) return 'freio';
+  return 'credenciadora';
+}
+
   S.jurados = (BASE_OFICIAL.jurados || []).map(j => ({ ...j }));
 
   /* calendário oficial de credenciadoras (ABCCC) */
@@ -1098,18 +1115,6 @@ function gerarBase() {
      isso a Final e as etapas de Ranking apareciam contadas como
      credenciadoras. O tipo original é preservado em `tipo_abccc` e
      `tipo` recebe o tipo normalizado. */
-  const tipoCalendario = (bruto) => {
-    const s = norm(String(bruto || ''));
-    if (!s) return 'credenciadora';
-    if (s.includes('final')) return 'final';
-    if (s.includes('ranking')) return 'ranking';
-    if (s.includes('credenciadora')) return 'credenciadora';
-    /* Freio do Proprietário e Parafreio são etapas do freio, não
-       credenciadoras: não entram na contagem de credenciadoras. */
-    if (s.includes('parafreio')) return 'parafreio';
-    if (s.includes('freio')) return 'freio';
-    return 'credenciadora';
-  };
   S.calendario = (BASE_OFICIAL.calendario || []).map((c, i) => ({
     id: 'cal-' + (i + 1), cidade: c.cidade, data: c.data, dataBR: c.dataBR,
     tipo_abccc: c.tipo || '',
@@ -1189,6 +1194,19 @@ function juntarDados(base, guardado) {
   ['banners', 'config', 'analytics', 'favoritos', 'calendario'].forEach(k => {
     if (guardado[k] != null) base[k] = guardado[k];
   });
+
+  /* CONSERTO DO QUE JÁ ESTÁ GRAVADO: versões anteriores salvaram
+     `tipo: 'credenciadora'` em TODA prova do calendário. O tipo original da
+     ABCCC ficou em `subtipo` (ou `tipo_abccc`). Recalcula na leitura, senão
+     freio e parafreio continuariam contando como credenciadora no banco. */
+  if (Array.isArray(base.calendario)) {
+    base.calendario = base.calendario.map(x => {
+      const origem = x.tipo_abccc || x.subtipo || '';
+      if (!origem) return x;
+      const correto = tipoCalendario(origem);
+      return correto === x.tipo ? x : { ...x, tipo: correto, subtipo: x.subtipo || origem, tipo_abccc: origem };
+    });
+  }
 
   return base;
 }
@@ -3291,7 +3309,7 @@ function rodapeHTML() {
         <h4>Privacidade</h4>
         <p>Contato de anunciante protegido. Dados pessoais mínimos. Política de correção e exclusão na área do usuário.</p>
         <p class="mini">Ciclo ${esc(S.cicloAtivo)}${dataCarga() ? ' · dados de ' + dataCarga() : ''}</p>
-        <p class="mini fraco" title="Versão do site">versão 2026-11-29 10:00 · c658302</p>
+        <p class="mini fraco" title="Versão do site">versão 2026-11-29 10:02 · 6574e7e</p>
       </div>
     </div>
   </div></footer>`;
