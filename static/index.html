@@ -3412,7 +3412,7 @@ function rodapeHTML() {
         <h4>Privacidade</h4>
         <p>Contato de anunciante protegido. Dados pessoais mínimos. Política de correção e exclusão na área do usuário.</p>
         <p class="mini">Ciclo ${esc(S.cicloAtivo)}${dataCarga() ? ' · dados de ' + dataCarga() : ''}</p>
-        <p class="mini fraco" title="Versão do site">versão 2026-11-29 11:26 · 52c25f4</p>
+        <p class="mini fraco" title="Versão do site">versão 2026-11-29 11:29 · 066f1e3</p>
       </div>
     </div>
   </div></footer>`;
@@ -12795,8 +12795,14 @@ function menuInferior() {
      que estava em Cavalos passa a ser Vídeos (Cavalos continua na gaveta). */
   const temVideos = base.some(m => String(m.destino || '').replace(/^#\/?/, '') === 'videos');
   if (!temVideos) {
-    const iCav = base.findIndex(m => String(m.destino || '').replace(/^#\/?/, '') === 'cavalos');
-    if (iCav >= 0) base[iCav] = { ...base[iCav], rotulo: 'Vídeos', icone: 'videos', destino: 'videos', ativo: true };
+    /* A config em produção tem "Dados" (estatísticas) na 4ª posição. Vídeos
+       assume esse lugar; estatísticas e cavalos continuam na gaveta. */
+    const alvo = ['estatisticas', 'cavalos', 'jurados', 'genealogia']
+      .map(d => base.findIndex(m => String(m.destino || '').replace(/^#\/?/, '') === d))
+      .find(i => i >= 0);
+    if (alvo != null && alvo >= 0) {
+      base[alvo] = { ...base[alvo], rotulo: 'Vídeos', icone: 'videos', destino: 'videos', ativo: true };
+    }
   }
   const iNot = base.findIndex(m => String(m.destino || '').replace(/^#\/?/, '') === 'noticias');
   if (iNot >= 0 && !base.some(m => String(m.destino || '') === '#mais')) {
