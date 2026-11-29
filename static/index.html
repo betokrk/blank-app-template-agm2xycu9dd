@@ -3484,7 +3484,7 @@ function rodapeHTML() {
         <h4>Privacidade</h4>
         <p>Contato de anunciante protegido. Dados pessoais mínimos. Política de correção e exclusão na área do usuário.</p>
         <p class="mini">Ciclo ${esc(S.cicloAtivo)}${dataCarga() ? ' · dados de ' + dataCarga() : ''}</p>
-        <p class="mini fraco" title="Versão do site">versão 2026-11-29 15:36 · 566bef6</p>
+        <p class="mini fraco" title="Versão do site">versão 2026-11-29 15:41 · 2e7b1e2</p>
       </div>
     </div>
   </div></footer>`;
@@ -9369,6 +9369,41 @@ async function salvarNotas(evId) {
    REGRA DE OURO: resultado oficial (selo 'oficial', vindo do PDF da ABCCC)
    NUNCA é sobrescrito por digitação. Antes, uma única nota lançada trocava
    a média de 12,720 por 1,031 e a tela continuava dizendo "oficial". */
+/* =====================================================================
+   PROVAS QUE JÁ ACONTECERAM E AINDA NÃO TÊM CLASSIFICAÇÃO
+
+   Roda no boot. Para cada prova com data até hoje que tenha inscrição com
+   média lançada e nenhum resultado, gera a classificação provisória
+   usando a mesma função do botão "recalcular" — nada de regra nova.
+   Só grava se realmente criou algo, para não escrever no banco à toa.
+   ===================================================================== */
+function recalcularProvasPendentes() {
+  if (typeof recalcularProva !== 'function') return 0;
+  const hoje = hojeISO();
+  const comMedia = new Set();
+  (S.inscricoes || []).forEach(i => {
+    if (Motor.mediaProva(i.id) != null) comMedia.add(i.id);
+  });
+  if (!comMedia.size) return 0;
+
+  const pendentes = (S.eventos || []).filter(e => {
+    if (!e || !e.dataInicio || String(e.dataInicio) > hoje) return false;
+    const ins = (S.inscricoes || []).filter(i => i.eventoId === e.id && comMedia.has(i.id));
+    if (!ins.length) return false;
+    /* já tem resultado para todas as inscrições com média? então está em dia */
+    return ins.some(i => !(S.resultados || []).some(r => r.inscricaoId === i.id));
+  });
+
+  let total = 0;
+  pendentes.forEach(e => {
+    try {
+      const r = recalcularProva(e.id);
+      if (r && r.msg && !/Nada a recalcular/.test(r.msg)) total++;
+    } catch (err) { console.warn('[ranking] prova ' + e.id + ':', err.message); }
+  });
+  if (total) { salvar(); console.log('[ranking] ' + total + ' prova(s) com classificação gerada.'); }
+  return total;
+}
 function recalcularProva(evId) {
   const ins = S.inscricoes.filter(i => i.eventoId === evId);
   let atualizados = 0, preservados = 0, criados = 0;
@@ -13067,6 +13102,16 @@ function iniciar() {
         } catch (e) { }
       }
       try { normalizarCadastros(); } catch (e) { }
+      /* PROVA COM MÉDIA LANÇADA TEM DE ENTRAR NO RANKING.
+         O ranking lê S.resultados, e o resultado só era criado quando a
+         ficha era gravada por aquele caminho. Prova importada (ou ficha
+         lançada antes) ficava com inscrição e média, sem resultado — e o
+         conjunto não aparecia no ranking. Era o caso do Esteio, cadastrado
+         e ausente da classificação. Aqui as provas que já aconteceram são
+         recalculadas uma vez, e só se houver algo pendente. */
+      try {
+        if (typeof recalcularProvasPendentes === 'function') recalcularProvasPendentes();
+      } catch (e) { console.warn('[ranking] recálculo falhou:', e.message); }
       const tok = Store.get(CHAVE + '-token', null);
       if (tok) { API.token = tok; }
       render();
