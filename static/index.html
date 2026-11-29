@@ -3472,7 +3472,7 @@ function rodapeHTML() {
         <h4>Privacidade</h4>
         <p>Contato de anunciante protegido. Dados pessoais mínimos. Política de correção e exclusão na área do usuário.</p>
         <p class="mini">Ciclo ${esc(S.cicloAtivo)}${dataCarga() ? ' · dados de ' + dataCarga() : ''}</p>
-        <p class="mini fraco" title="Versão do site">versão 2026-11-29 14:55 · 723f8de</p>
+        <p class="mini fraco" title="Versão do site">versão 2026-11-29 15:05 · a4a014c</p>
       </div>
     </div>
   </div></footer>`;
@@ -7062,34 +7062,45 @@ function provasDoFreio(ciclo) {
   const temResultado = new Set((S.inscricoes || []).map(i => i.eventoId));
   const hoje = hojeISO();
 
+  /* QUAIS PROVAS ENTRAM NO MAPA
+     Antes eu deixava só tipo 'freio' e o mapa perdia justamente as provas
+     que já aconteceram (Bagé, Lagoa Vermelha e Pato Branco, cadastradas
+     como credenciadora) e as que ainda vão acontecer (Araranguá). O mapa
+     é o mapa DAS PROVAS da temporada: entra credenciadora, freio do
+     proprietário e parafreio. O que NÃO entra é final e ranking — esses
+     não são prova de etapa e continuam fora (regra do dono). */
+  const NO_MAPA = ['credenciadora', 'freio', 'parafreio'];
+
   /* 1) prova cadastrada no portal (é a que tem resultado) */
   (S.eventos || []).forEach(e => {
     if (!e.dataInicio) return;
     if (String(e.ciclo || '') !== String(ciclo)) return;
-    if (e.tipo !== 'freio') return;
+    if (!NO_MAPA.includes(e.tipo)) return;
     const cidade = e.cidade || e.local || '';
     if (!cidade || jaTem(cidade, e.dataInicio, true)) return;
     const feita = String(e.dataInicio) <= hoje;
     itens.push({
       cidade, uf: e.uf || '', data: String(e.dataInicio).slice(0, 10),
       feita, aberta: feita && temResultado.has(e.id),
-      eventoId: e.id, nome: e.nome || 'Freio do Proprietário',
-      tipo: 'freio', doPortal: true
+      eventoId: e.id, nome: e.nome || (NOME_TIPO_PROVA[e.tipo] || 'Prova'),
+      tipo: e.tipo, doPortal: true
     });
   });
 
   /* 2) calendário oficial da ABCCC */
   (S.calendario || []).forEach(x => {
     if (!x.data) return;
-    const cicloDoItem = x.ciclo || String(x.data).slice(0, 4);
+    /* o ciclo vem da DATA (setembro a agosto), não do campo gravado: campo
+       antigo em ano civil jogava a prova para o ciclo errado */
+    const cicloDoItem = cicloDaData(x.data) || x.ciclo;
     if (String(cicloDoItem) !== String(ciclo)) return;
-    if (x.tipo !== 'freio') return;                 /* só o freio */
+    if (!NO_MAPA.includes(x.tipo)) return;          /* final e ranking ficam fora */
     if (!x.cidade || jaTem(x.cidade, x.data)) return;
     itens.push({
       cidade: x.cidade, uf: x.uf || (GEO_CIDADES[x.cidade] || {}).uf || '',
       data: String(x.data).slice(0, 10), feita: String(x.data) < hoje,
       aberta: false, eventoId: null,
-      nome: 'Freio do Proprietário', tipo: 'freio', doPortal: false
+      nome: NOME_TIPO_PROVA[x.tipo] || 'Prova', tipo: x.tipo, doPortal: false
     });
   });
 
@@ -7145,7 +7156,9 @@ function mapaProvasAntigo(ciclo) {
   /* 2) calendário oficial da ABCCC (só publica o que está por vir) */
   (S.calendario || []).forEach(x => {
     if (!x.data) return;
-    const cicloDoItem = x.ciclo || String(x.data).slice(0, 4);
+    /* o ciclo vem da DATA (setembro a agosto), não do campo gravado: campo
+       antigo em ano civil jogava a prova para o ciclo errado */
+    const cicloDoItem = cicloDaData(x.data) || x.ciclo;
     if (String(cicloDoItem) !== String(ciclo)) return;
     if (jaTem(x.cidade, x.data)) return;       /* já plotada pelo evento */
     marcar(x.cidade, x.data);
@@ -12823,6 +12836,12 @@ function iniciar() {
          lista de exclusões DEPOIS de carregar é o que impede a prova de
          ressuscitar a cada abertura. */
       try { aplicarExclusoes(); } catch (e) { console.warn('[exclusões] falhou:', e.message); }
+      /* A regra de setembro a agosto precisa rodar DEPOIS do banco: o
+         calendário do servidor pode voltar com ciclo gravado pela versão
+         anterior (ano civil) ou sem ciclo nenhum, e aí a prova cai fora da
+         temporada. Era o que fazia o total oscilar entre 38 e 41 e sumir
+         com Araranguá (11/02/2027) do mapa. */
+      try { normalizarTiposCalendario(); } catch (e) { console.warn('[tipos] falhou:', e.message); }
       try { normalizarCadastros(); } catch (e) { }
       const tok = Store.get(CHAVE + '-token', null);
       if (tok) { API.token = tok; }
