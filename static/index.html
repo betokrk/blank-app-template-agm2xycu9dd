@@ -2809,6 +2809,32 @@ const MENU_COMPLETO = [
   ['noticias', 'Notícias', 'noticias']
 ];
 
+/* O menu fixo (barra do rodapé no celular) mostra poucos itens. TUDO o que
+   existe — inclusive as abas ocultas e a administração — vive no painel das
+   três listras, agrupado por assunto. */
+const MENU_GAVETA = [
+  { grupo: 'Competição', itens: [
+    ['inicio', 'Início', 'inicio'],
+    ['rankings', 'Rankings', 'rankings'],
+    ['final', 'Final', 'final'],
+    ['provas', 'Provas', 'provas'],
+    ['credenciadoras', 'Credenciadoras', 'credenciadoras'],
+    ['estatisticas', 'Estatísticas', 'estatisticas']
+  ]},
+  { grupo: 'Animais e pessoas', itens: [
+    ['cavalos', 'Cavalos', 'cavalos'],
+    ['competidores', 'Competidores', 'competidores'],
+    ['jurados', 'Jurados', 'jurados'],
+    ['genealogia', 'Genealogia', 'genealogia']
+  ]},
+  { grupo: 'Conteúdo', itens: [
+    ['noticias', 'Notícias', 'noticias'],
+    ['classificados', 'Classificados', 'classificados'],
+    ['historia', 'História', 'historia'],
+    ['sobre', 'Sobre o portal', 'sobre']
+  ]}
+];
+
 const MENU = MENU_COMPLETO.filter(([id]) => !ABAS_OCULTAS.includes(id));
 
 /* Marca do topo: usa a logo cadastrada no admin quando existir. */
@@ -2827,6 +2853,10 @@ function topoHTML(rota) {
       <span>Freio do Proprietário<small>portal da modalidade</small></span>
     </a>
     <span class="esp"></span>
+    <button class="btn-gaveta" id="btnGaveta" aria-label="Abrir todas as funções" aria-expanded="false"
+      aria-controls="gavetaMenu">
+      <span class="trilha"></span><span class="trilha"></span><span class="trilha"></span>
+    </button>
     <button class="btn-menu" id="btnMenu" aria-label="Abrir menu" aria-expanded="false">☰ Menu</button>
     <nav class="menu" id="menuPrincipal" aria-label="Menu principal">
       ${MENU.map(([id, rot]) => `<a href="#/${id}" class="${rota === id ? 'on' : ''}">${rot}</a>`).join('')}
@@ -2838,7 +2868,101 @@ function topoHTML(rota) {
         : `<a href="#/entrar" class="mn-login ${rota === 'entrar' ? 'on' : ''}"
               onclick="fecharMenuTopo()">Login</a>`}
     </nav>
-  </div></header>`;
+  </div>
+</header>`;
+}
+
+/* painel das três listras: fecha com Esc, clique fora ou na própria opção */
+function gavetaHTML(rota) {
+  const logado = !!SESSAO;
+  const adm = typeof Motor !== 'undefined' && Motor.ehAdmin();
+  const item = ([id, rot, ico]) => `<a class="gv-item ${rota === id ? 'on' : ''}" href="#/${id}" data-fecha-gaveta>
+      <span class="gv-ico">${svgMenu(ico)}</span>
+      <span class="gv-rot">${esc(rot)}</span>
+      <span class="gv-seta">›</span>
+    </a>`;
+  return `<div class="gaveta-fundo" id="gavetaFundo" hidden></div>
+  <aside class="gaveta" id="gavetaMenu" aria-label="Todas as funções" aria-hidden="true">
+    <div class="gv-topo">
+      <a class="gv-marca" href="#/inicio" data-fecha-gaveta>${marcaLogo()}
+        <span>Freio do Proprietário<small>portal da modalidade</small></span></a>
+      <button type="button" class="gv-fechar" id="gvFechar" aria-label="Fechar menu">✕</button>
+    </div>
+    <div class="gv-corpo">
+      ${MENU_GAVETA.map(g => `<div class="gv-grupo">${esc(g.grupo)}</div>${g.itens.map(item).join('')}`).join('')}
+      <div class="gv-grupo">Conta</div>
+      ${logado
+        ? `<a class="gv-item" href="#/minha-area" data-fecha-gaveta>
+             <span class="gv-ico">${svgMenu('competidores')}</span>
+             <span class="gv-rot">Minha área</span><span class="gv-seta">›</span></a>
+           <button type="button" class="gv-item gv-sair" id="gvSair">
+             <span class="gv-ico">${svgMenu('generico')}</span>
+             <span class="gv-rot">Sair (${esc((SESSAO.nome || '').split(' ')[0])})</span></button>`
+        : `<a class="gv-item" href="#/entrar" data-fecha-gaveta>
+             <span class="gv-ico">${svgMenu('competidores')}</span>
+             <span class="gv-rot">Entrar</span><span class="gv-seta">›</span></a>`}
+      ${adm ? `<div class="gv-grupo">Administração</div>
+        <a class="gv-item gv-admin" href="#/admin" data-fecha-gaveta>
+          <span class="gv-ico">${svgMenu('generico')}</span>
+          <span class="gv-rot">Painel de administração</span><span class="gv-seta">›</span>
+        </a>` : ''}
+    </div>
+  </aside>`;
+}
+
+/* ícone do item: usa o mesmo traço do app, sem imagem externa */
+function svgMenu(chave) {
+  const caminhos = {
+    inicio: '<path d="M3 10.5 12 3l9 7.5"/><path d="M5.5 9.5V21h13V9.5"/>',
+    rankings: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
+    final: '<path d="M8 21h8M12 17v4"/><path d="M7 3h10v4a5 5 0 0 1-10 0z"/><path d="M7 5H4v2a3 3 0 0 0 3 3M17 5h3v2a3 3 0 0 1-3 3"/>',
+    provas: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M8 3v4M16 3v4M3 11h18"/>',
+    credenciadoras: '<path d="M12 21s7-5.5 7-11a7 7 0 1 0-14 0c0 5.5 7 11 7 11z"/><circle cx="12" cy="10" r="2.5"/>',
+    cavalos: '<path d="M6 20c0-3.6 1.3-6.2 3.6-7.6L11 7.4l-1.2-3.2 2.6 1.7 2.9-.6 1.3 2.7 3 .9c1.1.3 1.8 1.4 1.8 2.6V20"/><path d="M9.6 14.6h4.8"/>',
+    competidores: '<circle cx="12" cy="8" r="3.5"/><path d="M4.5 21c0-4.1 3.4-6.5 7.5-6.5s7.5 2.4 7.5 6.5"/>',
+    jurados: '<circle cx="12" cy="7" r="3"/><path d="M9 21v-5l3-2 3 2v5"/><path d="M4 10l2-4M20 10l-2-4"/>',
+    genealogia: '<path d="M12 3v6"/><circle cx="12" cy="12" r="2.4"/><path d="M12 14.4V18M6 21v-2a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v2"/>',
+    estatisticas: '<path d="M4 19V9M10 19V5M16 19v-6M22 19H2"/>',
+    classificados: '<path d="M4 5h16v14H4z"/><path d="M8 9h8M8 13h5"/>',
+    historia: '<path d="M4 5h9a3 3 0 0 1 3 3v11H7a3 3 0 0 1-3-3z"/><path d="M16 8h4v11h-4"/>',
+    noticias: '<rect x="3" y="5" width="18" height="14" rx="1.5"/><path d="M7 9h6M7 13h6M7 17h4M17 9v8"/>',
+    sobre: '<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.6v.1"/>',
+    generico: '<circle cx="12" cy="12" r="9"/><path d="M12 8v.1M12 11v5"/>'
+  };
+  return `<svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor"
+    stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${caminhos[chave] || caminhos.generico}</svg>`;
+}
+
+/* abre/fecha a gaveta */
+function abrirGaveta(abrir) {
+  const g = $('#gavetaMenu'), f = $('#gavetaFundo'), b = $('#btnGaveta');
+  if (!g || !f) return;
+  const vai = abrir === undefined ? !g.classList.contains('aberta') : !!abrir;
+  g.classList.toggle('aberta', vai);
+  g.setAttribute('aria-hidden', vai ? 'false' : 'true');
+  f.hidden = !vai;
+  if (b) b.setAttribute('aria-expanded', vai ? 'true' : 'false');
+  document.body.classList.toggle('gaveta-aberta', vai);
+}
+
+function ligarGaveta(idGatilho) {
+  /* o gatilho muda de lugar: na home ele fica no cabeçalho grande, nas
+     outras telas na barra do topo. O id vem por parâmetro. */
+  const b = $('#' + (idGatilho || 'btnGaveta')), f = $('#gavetaFundo'), x = $('#gvFechar');
+  if (b) b.onclick = (ev) => { ev.preventDefault(); abrirGaveta(); };
+  if (f) f.onclick = () => abrirGaveta(false);
+  if (x) x.onclick = () => abrirGaveta(false);
+  /* qualquer gatilho de gaveta que exista na tela */
+  document.querySelectorAll('.btn-gaveta').forEach(el => {
+    if (el !== b) el.onclick = (ev) => { ev.preventDefault(); abrirGaveta(); };
+  });
+  document.querySelectorAll('[data-fecha-gaveta]').forEach(a =>
+    a.addEventListener('click', () => abrirGaveta(false)));
+  const s = $('#gvSair');
+  if (s) s.onclick = () => { abrirGaveta(false); sair(); };
+  document.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Escape') abrirGaveta(false);
+  });
 }
 
 /* fecha o menu do topo depois de um clique (login/sair) */
@@ -2966,7 +3090,8 @@ function render() {
     + (ehAdminPg ? '' : bannerRotativo('topo'))
     + `<main><div class="wrap" id="conteudo"></div></main>`
     + (ehAdminPg ? '' : bannerRotativo('rodape'))
-    + rodapeHTML();
+    + rodapeHTML()
+    + gavetaHTML(r.aba);
   const alvo = $('#conteudo');
   const mapa = {
     inicio: pgInicio, rankings: pgRankings, provas: pgProvas, competidores: pgCompetidores,
@@ -2993,6 +3118,7 @@ function render() {
       bannerImpressao(el.dataset.banner);
     }
   });
+  if (typeof ligarGaveta === 'function') ligarGaveta();
   linksDeVerdade(app);
   /* na home o cabeçalho grande já traz a marca FP: evita repetir a mesma
      assinatura duas vezes na mesma dobra. Só apresentação. */
@@ -3095,7 +3221,7 @@ function rodapeHTML() {
         <h4>Privacidade</h4>
         <p>Contato de anunciante protegido. Dados pessoais mínimos. Política de correção e exclusão na área do usuário.</p>
         <p class="mini">Ciclo ${esc(S.cicloAtivo)}${dataCarga() ? ' · dados de ' + dataCarga() : ''}</p>
-        <p class="mini fraco" title="Versão do site">versão 2026-11-28 19:48 · 477a773</p>
+        <p class="mini fraco" title="Versão do site">versão 2026-11-28 22:03 · bb206cf</p>
       </div>
     </div>
   </div></footer>`;
@@ -3105,7 +3231,8 @@ function rodapeHTML() {
 /* ---------- login ---------- */
 function renderEntrar(aviso) {
   const app = $('#app') || document.body.appendChild(Object.assign(document.createElement('div'), { id: 'app' }));
-  app.innerHTML = topoHTML('entrar') + `<main><div class="wrap" id="conteudo"></div></main>` + rodapeHTML();
+  app.innerHTML = topoHTML('entrar') + `<main><div class="wrap" id="conteudo"></div></main>` + rodapeHTML() + gavetaHTML('entrar');
+  if (typeof ligarGaveta === 'function') ligarGaveta();
   $('#conteudo').innerHTML = `
     <div style="max-width:440px;margin:8px auto">
       <div class="card">
@@ -3329,6 +3456,10 @@ function pgInicio(el, r) {
         <div class="cab-acoes">
           <button type="button" class="cab-ic" id="btnBuscaCab" aria-label="Buscar">${ic.lupa}</button>
           <a class="cab-ic" href="#/noticias" aria-label="Notícias">${ic.sino}</a>
+          <button type="button" class="btn-gaveta cab-gaveta" id="btnGavetaCab"
+            aria-label="Abrir todas as funções" aria-expanded="false" aria-controls="gavetaMenu">
+            <span class="trilha"></span><span class="trilha"></span><span class="trilha"></span>
+          </button>
         </div>
       </div>
       <div class="cab-busca" id="caixaBusca" hidden>
@@ -3350,6 +3481,11 @@ function pgInicio(el, r) {
       ${S.ciclos.filter(x => x.disponivel === false).map(x => `<span class="chip off" title="Ranking ainda não publicado">${esc(x.id)}</span>`).join('')}
     </div>
   </div>
+
+  <!-- Mapa das provas: realizadas (clique abre) e a realizar -->
+  <section class="sec">
+    ${blocoMapa(cicloOk)}
+  </section>
 
   <!-- Ranking por categoria -->
   <section class="sec">
@@ -3380,77 +3516,12 @@ function pgInicio(el, r) {
     </div>
   </section>
 
-  <!-- 5. credenciadoras + temporada -->
-  <div class="par">
-    ${crencFuturas.length ? `<section class="sec">
-      <div class="sec-cab">
-        <h2>Próximas credenciadoras</h2>
-        <a class="sec-ver" href="#/credenciadoras?ciclo=${cicloOk}">${ic.seta}</a>
-      </div>
-      <div class="card rk-bloco">
-        ${crencFuturas.map((x, i) => `<a class="cred-item" href="#/credenciadoras?ciclo=${cicloOk}">
-          <span class="cred-data"><b>${esc(String(x.data).slice(8, 10))}</b><span>${esc(mesCurto(x.data))}</span></span>
-          <span class="cred-cidade">${esc(x.cidade)}${x.uf ? '/' + esc(x.uf) : ''}</span>
-          ${i === 0 ? '<span class="cred-selo">Próxima</span>' : ''}
-        </a>`).join('')}
-      </div>
-    </section>` : '<div></div>'}
+`;
 
-    ${totalProvas ? `<section class="sec">
-      <div class="sec-cab">
-        <h2>Temporada ${esc(cicloOk)}</h2>
-      </div>
-      <div class="card temp-card">
-        ${feitas > 0 ? `<div class="temp-donut">
-          <svg width="104" height="104" viewBox="0 0 104 104" aria-hidden="true">
-            <circle cx="52" cy="52" r="44" fill="none" stroke="#e8ebf2" stroke-width="9"/>
-            <circle cx="52" cy="52" r="44" fill="none" stroke="#0042fe" stroke-width="9"
-              stroke-linecap="round" stroke-dasharray="${(2 * Math.PI * 44).toFixed(1)}"
-              stroke-dashoffset="${(2 * Math.PI * 44 * (1 - pctProvas / 100)).toFixed(1)}"/>
-          </svg>
-          <span class="td-centro">
-            <span class="td-n">${feitas}</span>
-            <span class="td-sub">de ${totalProvas} provas</span>
-          </span>
-        </div>` : `<div class="temp-donut temp-inicio">
-          <span class="ti-num">${diasAte(proximaProva && proximaProva.data)}</span>
-          <span class="ti-rot">${diasAte(proximaProva && proximaProva.data) === '0' ? 'é hoje' : 'dias para<br>a 1ª prova'}</span>
-        </div>`}
-        <div class="temp-dados">
-          ${feitas > 0
-            ? `<span class="td-par"><i class="dot-azul"></i>${pctProvas}% Realizadas</span>
-               <span class="td-par"><i class="dot-cinza"></i>${Math.max(totalProvas - feitas, 0)} Restantes</span>`
-            : `<span class="td-principal">Temporada começa<br>${proximaProva ? esc(dataBR(proximaProva.data)) + ' · ' + esc(proximaProva.cidade || '') : 'em breve'}</span>`}
-          <span class="td-par"><i class="dot-cinza-claro"></i>${totalProvas} provas no calendário</span>
-        </div>
-      </div>
-    </section>` : '<div></div>'}
-  </div>
-
-  <!-- 6. últimas provas -->
-  ${ultimas.length ? `<section class="sec">
-    <div class="sec-cab">
-      <h2>Últimas provas realizadas</h2>
-      <a class="sec-ver" href="#/provas">Ver todas ${ic.seta}</a>
-    </div>
-    <div class="card rk-bloco">
-      ${ultimas.map(e => {
-        const oficial = String(e.selo || e.status || '') === 'oficial';
-        const data = e.dataFim && e.dataFim !== e.dataInicio
-          ? `${dataBR(e.dataInicio)} a ${dataBR(e.dataFim)}`
-          : dataBR(e.dataInicio);
-        return `<a class="prova-item" href="#/prova/${e.id}">
-          <span class="prova-ico">${ic.check}</span>
-          <span class="prova-txt">
-            <span class="prova-nome">${esc(e.nome)}</span>
-            <span class="prova-meta">${esc([e.cidade, e.uf].filter(Boolean).join('/'))}${(e.cidade || e.uf) ? ' · ' : ''}${esc(data)}</span>
-          </span>
-          <span class="prova-selo ${oficial ? 'tp-oficial' : 'tp-transcrito'}">${oficial ? 'Oficial' : 'Transcrito'}</span>
-          <span class="prova-seta">${ic.seta}</span>
-        </a>`;
-      }).join('')}
-    </div>
-  </section>` : ''}`;
+  /* na home o topo do app fica oculto: a gaveta vive aqui */
+  if (typeof ligarGaveta === 'function') ligarGaveta('btnGavetaCab');
+  /* o mapa tambem vive aqui agora: liga pinos e zoom */
+  if (typeof ligarMapa === 'function') ligarMapa();
 
   const bc = $('#btnCiclo');
   const lc = $('#listaCiclos');
@@ -3725,7 +3796,6 @@ function pgProvas(el, r) {
     <h1>Calendário e provas</h1>
     <p>Credenciadoras e finais por ciclo, com cidade, núcleo promotor, categorias disputadas, jurados por etapa e documentos de origem.</p>
   </div>
-  ${blocoMapa(ciclo || S.cicloAtivo)}
   <div class="card">
     <div class="filtros" style="margin-top:0">
       <div class="campo"><label>Ciclo</label><select id="fCiclo">
@@ -3746,7 +3816,6 @@ function pgProvas(el, r) {
     ${passadas.length ? `<h3 class="mt">Provas realizadas <span class="mini fraco">(${passadas.length})</span></h3>
       <div class="grid g3">${passadas.map(cartaoProva).join('')}</div>` : ''}
   </div>`;
-  if (typeof ligarMapa === 'function') ligarMapa();
   ['fCiclo', 'fUf', 'fTipo'].forEach(id => {
     $('#' + id).onchange = () => {
       const p = new URLSearchParams();
@@ -6436,9 +6505,11 @@ function mapaSVG(provas, ciclo) {
         <feDropShadow dx="0" dy="1.2" stdDeviation="1.4" flood-color="#0d1424" flood-opacity=".38"/>
       </filter>
     </defs>
-    <path class="mapa-terra" d="${d}"/>
-    <path class="mapa-borda" d="${d}"/>
-    <g class="mapa-pinos-g">${provas.map(pinoProva).join('')}</g>
+    <g class="mapa-zoom-g">
+      <path class="mapa-terra" d="${d}"/>
+      <path class="mapa-borda" d="${d}"/>
+      <g class="mapa-pinos-g">${provas.map(pinoProva).join('')}</g>
+    </g>
   </svg>`;
 }
 
@@ -6527,8 +6598,10 @@ function pinoProva(p, i) {
       <circle class="pino-halo" r="14"/>
       <circle class="pino-corpo" r="6.6" filter="url(#pinSombra)"/>
       ${p.feita ? '<circle class="pino-miolo" r="2.3"/>' : ''}
-      <text class="pino-rot" x="${esq ? -11 : 11}" y="4" text-anchor="${esq ? 'end' : 'start'}">${esc(p.cidade)}</text>
-      <text class="pino-data" x="${esq ? -11 : 11}" y="16" text-anchor="${esq ? 'end' : 'start'}">${esc(dd)}</text>
+      <g class="pino-lab">
+        <text class="pino-rot" x="${esq ? -11 : 11}" y="4" text-anchor="${esq ? 'end' : 'start'}">${esc(p.cidade)}</text>
+        <text class="pino-data" x="${esq ? -11 : 11}" y="15" text-anchor="${esq ? 'end' : 'start'}">${esc(dd)}</text>
+      </g>
       ${dentro}
     </g>`;
 }
@@ -6563,7 +6636,12 @@ function blocoMapa(ciclo) {
       <span class="mapa-dica">Toque no pino verde para abrir o resultado</span>
     </div>
     <div class="mapa-grade">
-      <div class="mapa-area">
+      <div class="mapa-area" id="mapaArea">
+        <div class="mapa-zoom">
+          <button type="button" class="mz-btn" data-zoom="mais" aria-label="Aproximar">+</button>
+          <button type="button" class="mz-btn" data-zoom="menos" aria-label="Afastar">−</button>
+          <button type="button" class="mz-btn mz-reset" data-zoom="reset" aria-label="Voltar ao mapa inteiro">⤾</button>
+        </div>
         ${mapaSVG(provas, ciclo)}
       </div>
       <aside class="mapa-lista">
@@ -6579,7 +6657,120 @@ function blocoMapa(ciclo) {
 
 /* liga o clique/teclado nos pinos ativos (o <a> já resolve, isto é para
    o teclado e para telas que bloqueiam <a> dentro de <svg>) */
+/* ---------------- zoom só do mapa ----------------
+   O pinch e a roda do mouse normalmente dão zoom na PÁGINA. Aqui o gesto é
+   capturado dentro da área do mapa (touchstart/move com preventDefault) e
+   aplicado como transformação no grupo <g> do SVG — o resto da tela não se
+   mexe. Roda do mouse idem, com passive:false. */
+function ligarZoomMapa() {
+  const area = document.getElementById('mapaArea');
+  if (!area) return;
+  const svg = area.querySelector('.mapa-svg');
+  const grupo = svg && svg.querySelector('.mapa-zoom-g');
+  if (!svg || !grupo) return;
+
+  const cx = geoCx();
+  let esc = 1, tx = 0, ty = 0;      /* escala e deslocamento em unidades do viewBox */
+  const ESC_MIN = 1, ESC_MAX = 6;
+
+  const aplica = () => {
+    const p = svg.querySelector('.pino');
+    grupo.setAttribute('transform',
+      `translate(${tx.toFixed(2)},${ty.toFixed(2)}) scale(${esc.toFixed(3)})`);
+    /* os rótulos e pinos não devem crescer junto: o tamanho visual é
+       mantido dividindo o raio/texto pela escala (feito no CSS via var) */
+    svg.style.setProperty('--inv', (1 / esc).toFixed(3));
+    area.dataset.zoom = esc.toFixed(2);
+  };
+
+  const limita = () => {
+    const W = cx.w, H = cx.h;
+    const limiteX = (W * esc - W) / esc;
+    const limiteY = (H * esc - H) / esc;
+    tx = Math.min(0, Math.max(-limiteX, tx));
+    ty = Math.min(0, Math.max(-limiteY, ty));
+  };
+
+  /* zoom com pivô num ponto do viewBox */
+  const zoomEm = (fator, px, py) => {
+    const novo = Math.min(ESC_MAX, Math.max(ESC_MIN, esc * fator));
+    if (novo === esc) return;
+    /* mantém o ponto sob o cursor/dedo */
+    tx = px - (px - tx) * (novo / esc);
+    ty = py - (py - ty) * (novo / esc);
+    esc = novo;
+    limita(); aplica();
+  };
+
+  /* ponto do toque no plano do viewBox */
+  const pontoSVG = (clientX, clientY) => {
+    const r = svg.getBoundingClientRect();
+    return [ (clientX - r.left) / r.width * cx.w, (clientY - r.top) / r.height * cx.h ];
+  };
+
+  let d0 = 0, esc0 = 1, meioX = 0, meioY = 0;
+  const dist = (a, b) => Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
+
+  svg.addEventListener('touchstart', (ev) => {
+    if (ev.touches.length !== 2) return;
+    ev.preventDefault();                       /* não dá zoom na página */
+    d0 = dist(ev.touches[0], ev.touches[1]);
+    esc0 = esc;
+    const [ax, ay] = pontoSVG(ev.touches[0].clientX, ev.touches[0].clientY);
+    const [bx, by] = pontoSVG(ev.touches[1].clientX, ev.touches[1].clientY);
+    meioX = (ax + bx) / 2; meioY = (ay + by) / 2;
+  }, { passive: false });
+
+  svg.addEventListener('touchmove', (ev) => {
+    if (ev.touches.length !== 2 || !d0) return;
+    ev.preventDefault();                       /* segura o zoom na página */
+    const d = dist(ev.touches[0], ev.touches[1]);
+    const alvo = Math.min(ESC_MAX, Math.max(ESC_MIN, esc0 * (d / d0)));
+    zoomEm(alvo / esc, meioX, meioY);
+  }, { passive: false });
+
+  svg.addEventListener('touchend', (ev) => {
+    if (ev.touches.length < 2) d0 = 0;
+  });
+
+  svg.addEventListener('wheel', (ev) => {
+    ev.preventDefault();
+    const [px, py] = pontoSVG(ev.clientX, ev.clientY);
+    zoomEm(ev.deltaY < 0 ? 1.18 : 1 / 1.18, px, py);
+  }, { passive: false });
+
+  area.querySelectorAll('.mz-btn').forEach(b => {
+    b.onclick = (ev) => {
+      ev.preventDefault();
+      const acao = b.dataset.zoom;
+      if (acao === 'mais') zoomEm(1.4, cx.w / 2, cx.h / 2);
+      else if (acao === 'menos') zoomEm(1 / 1.4, cx.w / 2, cx.h / 2);
+      else { esc = 1; tx = 0; ty = 0; aplica(); }
+    };
+  });
+
+  /* arrastar com um dedo quando já está ampliado */
+  let arr = null;
+  svg.addEventListener('touchstart', (ev) => {
+    if (ev.touches.length !== 1 || esc <= 1) return;
+    const [ax, ay] = pontoSVG(ev.touches[0].clientX, ev.touches[0].clientY);
+    arr = { ax, ay, tx0: tx, ty0: ty };
+  });
+  svg.addEventListener('touchmove', (ev) => {
+    if (!arr || ev.touches.length !== 1) return;
+    ev.preventDefault();
+    const [px, py] = pontoSVG(ev.touches[0].clientX, ev.touches[0].clientY);
+    tx = arr.tx0 + (px - arr.ax);
+    ty = arr.ty0 + (py - arr.ay);
+    limita(); aplica();
+  }, { passive: false });
+  svg.addEventListener('touchend', () => { arr = null; });
+
+  aplica();
+}
+
 function ligarMapa() {
+  if (typeof ligarZoomMapa === 'function') ligarZoomMapa();
   document.querySelectorAll('.mapa-pinos-g .pino').forEach(g => {
     const vai = () => {
       const alvo = g.querySelector('.pino-alvo-link');
@@ -12880,6 +13071,116 @@ table.tabela tbody tr:nth-child(1) td:first-child{font-weight:800;color:var(--az
   .mapa-lista{max-height:none}
   .ml-grupo{position:static}
 }
+
+/* ===================== 24d. GAVETA (3 LISTRAS) ======================== */
+.btn-gaveta{
+  width:38px;height:38px;border-radius:10px;border:1px solid rgba(255,255,255,.2);
+  background:rgba(255,255,255,.08);display:inline-flex;flex-direction:column;
+  align-items:center;justify-content:center;gap:4px;cursor:pointer;flex:0 0 auto;
+  transition:background var(--trans),border-color var(--trans);
+  -webkit-tap-highlight-color:transparent;
+}
+.btn-gaveta .trilha{
+  display:block;width:17px;height:1.9px;border-radius:2px;background:#fff;
+  transition:transform var(--trans),opacity var(--trans);
+}
+.btn-gaveta:hover{background:rgba(255,255,255,.16);border-color:rgba(255,255,255,.34)}
+/* vira X quando aberta */
+body.gaveta-aberta .btn-gaveta .trilha:nth-child(1){transform:translateY(5.9px) rotate(45deg)}
+body.gaveta-aberta .btn-gaveta .trilha:nth-child(2){opacity:0}
+body.gaveta-aberta .btn-gaveta .trilha:nth-child(3){transform:translateY(-5.9px) rotate(-45deg)}
+
+.gaveta-fundo{
+  position:fixed;inset:0;z-index:90;background:rgba(13,20,36,.45);
+  backdrop-filter:blur(2px);animation:fadeIn .16s ease;
+}
+.gaveta-fundo[hidden]{display:none}
+@keyframes fadeIn{from{opacity:0}to{opacity:1}}
+
+.gaveta{
+  position:fixed;top:0;right:0;bottom:0;z-index:91;
+  width:min(340px,86vw);
+  background:var(--papel);border-left:1px solid var(--linha);
+  box-shadow:-24px 0 60px -30px rgba(13,20,36,.5);
+  display:flex;flex-direction:column;
+  transform:translateX(100%);
+  transition:transform .24s cubic-bezier(.2,.85,.3,1);
+  visibility:hidden;
+}
+.gaveta.aberta{transform:none;visibility:visible}
+.gv-topo{
+  display:flex;align-items:center;gap:9px;padding:14px 14px 13px;
+  border-bottom:1px solid var(--linha-2);background:var(--papel-2);
+  padding-top:calc(14px + env(safe-area-inset-top));
+}
+.gv-marca{display:flex;align-items:center;gap:9px;min-width:0;flex:1;text-decoration:none}
+.gv-marca img{height:28px;width:auto;display:block}
+.gv-marca .ferro{width:28px;height:28px;border-radius:7px;background:var(--azul);
+  color:#fff;display:grid;place-items:center;font-weight:800;font-size:13px}
+.gv-marca > span{display:flex;flex-direction:column;line-height:1.15;min-width:0}
+.gv-marca > span > span:first-child,.gv-marca span{font-size:12.5px;font-weight:800;
+  color:var(--texto);letter-spacing:-.01em}
+.gv-marca small{font-size:8px;letter-spacing:.13em;text-transform:uppercase;
+  color:var(--texto-fraco);font-weight:600;margin-top:2px}
+.gv-fechar{
+  width:32px;height:32px;border-radius:9px;border:1px solid var(--linha);
+  background:var(--papel);color:var(--texto-medio);font-size:14px;cursor:pointer;
+  flex:0 0 auto;display:grid;place-items:center;
+}
+.gv-fechar:hover{border-color:#c9d0e0;color:var(--texto)}
+.gv-corpo{flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch;padding-bottom:20px}
+.gv-grupo{
+  font-size:9px;font-weight:800;letter-spacing:.13em;text-transform:uppercase;
+  color:var(--texto-fraco);padding:14px 16px 6px;
+}
+.gv-item{
+  display:flex;align-items:center;gap:11px;padding:11px 16px;width:100%;
+  border:0;background:none;text-align:left;cursor:pointer;
+  color:var(--texto);text-decoration:none;font-family:var(--sans);
+  border-left:2px solid transparent;
+  transition:background var(--trans),border-color var(--trans);
+}
+.gv-item:hover{background:var(--papel-2);text-decoration:none}
+.gv-item.on{background:var(--azul-claro);border-left-color:var(--azul)}
+.gv-item.on .gv-rot{color:var(--azul);font-weight:700}
+.gv-ico{color:var(--texto-fraco);flex:0 0 auto;display:grid;place-items:center}
+.gv-item.on .gv-ico{color:var(--azul)}
+.gv-rot{font-size:13.5px;font-weight:600;flex:1;letter-spacing:-.01em}
+.gv-seta{color:#c2c9d6;font-size:16px;line-height:1;flex:0 0 auto}
+.gv-admin .gv-rot{color:var(--azul);font-weight:700}
+.gv-admin{background:var(--azul-claro)}
+.gv-admin:hover{background:#dbe5ff}
+.gv-sair .gv-rot{color:#8a2c22}
+.gv-sair .gv-ico{color:#8a2c22}
+
+/* ===================== 24e. ZOOM DO MAPA ============================== */
+.mapa-area{position:relative;touch-action:pan-y;user-select:none}
+.mapa-zoom{
+  position:absolute;right:8px;top:8px;z-index:6;display:flex;flex-direction:column;gap:5px;
+}
+.mz-btn{
+  width:30px;height:30px;border-radius:8px;border:1px solid var(--linha);
+  background:rgba(255,255,255,.95);color:var(--texto);font-size:15px;font-weight:700;
+  cursor:pointer;display:grid;place-items:center;line-height:1;
+  box-shadow:0 2px 8px -4px rgba(13,20,36,.3);
+  font-family:var(--sans);
+}
+.mz-btn:hover{background:#fff;border-color:#c9d0e0}
+.mz-btn:active{transform:scale(.95)}
+.mz-reset{font-size:12px}
+/* o grupo recebe a transformação; os rótulos NÃO crescem junto.
+   A âncora é o canto do próprio rótulo (fill-box), então ele continua
+   colado no pino em qualquer ampliação. */
+.mapa-svg{touch-action:none}
+.mapa-zoom-g{transform-origin:0 0}
+.mapa-svg .pino-lab{
+  transform-box:fill-box;transform-origin:0% 50%;
+  transform:scale(var(--inv,1));
+}
+/* com o mapa muito ampliado o rótulo atrapalha: some e fica só o pino */
+.mapa-svg .pino-lab{opacity:1;transition:opacity .15s ease}
+.mapa-area[data-zoom="1.00"] .pino-lab,
+.mapa-area:not([data-zoom]) .pino-lab{opacity:1}
 
 /* ================================ 25. FORMULÁRIOS ====================== */
 .campo label,.fc-rot,.ia-rot{
