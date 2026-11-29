@@ -809,6 +809,23 @@ function hashId(txt) {
   return h;
 }
 
+/* Tipo de prova do calendário. A ABCCC publica o tipo em texto livre
+   ("Credenciadora Mista", "Freio do Proprietário", "Parafreio"…). O portal
+   precisa saber qual é credenciadora DE VERDADE — o dono foi explícito:
+   "finais e ranking não podem ser consideradas provas credenciadoras".
+   Usada no seed E na leitura do banco (que gravou 'credenciadora' em tudo
+   antes desta correção). */
+function tipoCalendario(bruto) {
+  const s = norm(String(bruto || ''));
+  if (!s) return 'credenciadora';
+  if (s.includes('final')) return 'final';
+  if (s.includes('ranking')) return 'ranking';
+  if (s.includes('credenciadora')) return 'credenciadora';
+  if (s.includes('parafreio')) return 'parafreio';
+  if (s.includes('freio')) return 'freio';
+  return 'credenciadora';
+}
+
 function gerarBase() {
   const S = {
     versao: 6,
@@ -1092,22 +1109,6 @@ function gerarBase() {
   /* jurados oficiais da ABCCC (lista pública, extraída do site).
      Entram na base para aparecerem sem depender do banco; o que o painel
      cadastrar depois é mesclado por cima pelo `juntarDados`. */
-/* Tipo de prova do calendário. A ABCCC publica o tipo em texto livre
-   ("Credenciadora Mista", "Freio do Proprietário", "Parafreio"…). O portal
-   precisa saber qual é credenciadora DE VERDADE — o dono foi explícito:
-   "finais e ranking não podem ser consideradas provas credenciadoras".
-   Usada no seed E na leitura do banco (que gravou 'credenciadora' em tudo
-   antes desta correção). */
-function tipoCalendario(bruto) {
-  const s = norm(String(bruto || ''));
-  if (!s) return 'credenciadora';
-  if (s.includes('final')) return 'final';
-  if (s.includes('ranking')) return 'ranking';
-  if (s.includes('credenciadora')) return 'credenciadora';
-  if (s.includes('parafreio')) return 'parafreio';
-  if (s.includes('freio')) return 'freio';
-  return 'credenciadora';
-}
 
   S.jurados = (BASE_OFICIAL.jurados || []).map(j => ({ ...j }));
 
@@ -1436,6 +1437,18 @@ function normalizarCiclos() {
    tipo:'credenciadora' em tudo — inclusive Final e Ranking. */
 function normalizarTiposCalendario() {
   if (!Array.isArray(S.calendario)) return;
+  /* mesma regra de tipoCalendario, que vive dentro de gerarBase() e não é
+     visível aqui (foi o que deu "tipoCalendario is not defined" no ar) */
+  const tipoDe = (bruto) => {
+    const s = norm(String(bruto || ''));
+    if (!s) return 'credenciadora';
+    if (s.includes('final')) return 'final';
+    if (s.includes('ranking')) return 'ranking';
+    if (s.includes('credenciadora')) return 'credenciadora';
+    if (s.includes('parafreio')) return 'parafreio';
+    if (s.includes('freio')) return 'freio';
+    return 'credenciadora';
+  };
   const oficial = new Map();
   (BASE_OFICIAL.calendario || []).forEach(c => {
     oficial.set(norm(String(c.cidade || '')) + '|' + String(c.data || ''), c.tipo || '');
@@ -1444,7 +1457,7 @@ function normalizarTiposCalendario() {
     const origem = x.tipo_abccc || x.subtipo ||
       oficial.get(norm(String(x.cidade || '')) + '|' + String(x.data || '')) || '';
     if (!origem) return x;
-    const correto = tipoCalendario(origem);
+    const correto = tipoDe(origem);
     if (correto === x.tipo) return x;
     return { ...x, tipo: correto, subtipo: x.subtipo || origem, tipo_abccc: origem };
   });
@@ -3345,7 +3358,7 @@ function rodapeHTML() {
         <h4>Privacidade</h4>
         <p>Contato de anunciante protegido. Dados pessoais mínimos. Política de correção e exclusão na área do usuário.</p>
         <p class="mini">Ciclo ${esc(S.cicloAtivo)}${dataCarga() ? ' · dados de ' + dataCarga() : ''}</p>
-        <p class="mini fraco" title="Versão do site">versão 2026-11-29 10:09 · e9488ee</p>
+        <p class="mini fraco" title="Versão do site">versão 2026-11-29 10:12 · 8bd9867</p>
       </div>
     </div>
   </div></footer>`;
@@ -7084,7 +7097,10 @@ function pinoProva(p, i, nCidade, off, comRotulo, lado) {
   const gPino = `<g class="${classe}${varias ? ' pino-aglomerado' : ''}" transform="translate(${x},${y})"
         tabindex="${p.aberta ? '0' : '-1'}"
         data-cidade="${esc(p.cidade)}" data-data="${esc(p.data)}"
-        data-aberta="${p.aberta ? '1' : '0'}" data-off="${off || 0}">
+        data-aberta="${p.aberta ? '1' : '0'}" data-off="${off || 0}"
+        data-tipo="${esc(p.tipo || 'credenciadora')}"
+        data-datas="${esc(comRotulo && comRotulo.data || '')}"
+        data-nome="${esc(p.nome || '')}">
       <title>${esc(rot)}${p.aberta ? ' — ver resultado' : (p.feita ? '' : ' — ainda vai acontecer')}</title>
       ${varias ? '<line class="pino-lig" x1="' + (-off || 0) + '" y1="0" x2="0" y2="0"/>' : ''}
       <circle class="pino-halo" r="14"/>
@@ -7396,11 +7412,58 @@ function ligarMapa() {
       const alvo = g.querySelector('.pino-alvo-link');
       if (alvo) navegar(alvo.getAttribute('href').replace(/^#/, ''));
     };
-    g.onclick = (ev) => { if (g.dataset.aberta === '1') { ev.preventDefault(); vai(); } };
-    g.onkeydown = (ev) => {
-      if (g.dataset.aberta === '1' && (ev.key === 'Enter' || ev.key === ' ')) { ev.preventDefault(); vai(); }
+    /* Prova que JÁ ACONTECEU e tem resultado: abre o resultado.
+       Prova que AINDA VAI ACONTECER: abre uma ficha com o nome da prova,
+       a(s) data(s) e a cidade — pedido do dono: "quando clica em alguma que
+       não aconteceu, abre a data e o nome". */
+    const ficha = () => abrirFichaProva(g.dataset);
+    g.onclick = (ev) => {
+      ev.preventDefault();
+      if (g.dataset.aberta === '1') vai(); else ficha();
     };
+    g.onkeydown = (ev) => {
+      if (ev.key === 'Enter' || ev.key === ' ') {
+        ev.preventDefault();
+        if (g.dataset.aberta === '1') vai(); else ficha();
+      }
+    };
+    g.style.cursor = 'pointer';
   });
+}
+
+/* Ficha curta de uma prova do mapa: nome, tipo, cidade e datas. Usa o modal
+   do próprio portal (o mesmo das outras telas), com um botão para a agenda. */
+function abrirFichaProva(d) {
+  const cidade = d.cidade || '';
+  const uf = (GEO_CIDADES[cidade] || {}).uf || '';
+  const tipo = NOME_TIPO_PROVA[d.tipo] || 'Prova';
+  const datas = String(d.datas || d.data || '').split(' · ').filter(Boolean);
+  const datasBR = datas.map(x => dataBR(anoDaData(x, d.data))).join(' · ');
+  const nome = (d.nome && d.nome !== tipo) ? d.nome : tipo;
+
+  const corpo = `<div class="ficha-obra">
+    <div class="fo-cidade">${esc(cidade)}${uf ? '/' + esc(uf) : ''}</div>
+    <div class="fo-lin"><b>Tipo</b><span>${esc(tipo)}</span></div>
+    <div class="fo-lin"><b>Data</b><span>${esc(datasBR || 'a definir')}</span></div>
+    <div class="fo-lin"><b>Prova</b><span>${esc(nome)}</span></div>
+    <p class="mini fraco" style="margin:10px 0 0">Ainda não aconteceu. Quando o resultado for publicado, o pino fica cheio e abre a classificação.</p>
+  </div>`;
+
+  if (typeof abrirModal === 'function') {
+    abrirModal(`<div class="linha" style="justify-content:space-between;align-items:flex-start">
+        <h3 style="margin:0">Prova — ${esc(cidade)}</h3>
+        <button class="fechar" type="button" onclick="fecharModal()" aria-label="Fechar">×</button>
+      </div>${corpo}`);
+  } else {
+    toast(cidade + ' · ' + tipo + ' · ' + (datasBR || 'data a definir'));
+  }
+}
+
+/* a data no dataset vem como dd/mm (o rótulo); o ano sai da data completa */
+function anoDaData(ddmm, completa) {
+  const ano = String(completa || '').slice(0, 4) || String(new Date().getFullYear());
+  const [d, m] = String(ddmm || '').split('/');
+  return `${ano}-${m || '01'}-${d || '01'}`;
 }
 
 
@@ -13797,6 +13860,16 @@ table.tabela tbody tr:nth-child(1) td:first-child{font-weight:800;color:var(--az
 @media (max-width:700px){
   .nt-lista{max-height:none}
 }
+/* ficha curta aberta pelo pino de prova que ainda vai acontecer */
+.ficha-obra .fo-cidade{
+  font-size:17px;font-weight:800;color:var(--texto);margin-bottom:10px;
+}
+.fo-lin{
+  display:flex;gap:10px;padding:7px 0;border-bottom:1px solid var(--linha-2);
+  font-size:13.5px;
+}
+.fo-lin b{width:64px;flex:0 0 64px;color:var(--texto-fraco);font-weight:600}
+.fo-lin span{color:var(--texto)}
 /* cidades com prova que caem fora do recorte do mapa (DF/SP) */
 .mapa-fora{
   display:flex;flex-wrap:wrap;align-items:center;gap:6px;
