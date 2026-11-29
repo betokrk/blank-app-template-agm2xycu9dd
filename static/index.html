@@ -1449,13 +1449,34 @@ function normalizarTiposCalendario() {
     if (s.includes('freio')) return 'freio';
     return 'credenciadora';
   };
-  const oficial = new Map();
+  /* Índice por CIDADE com as datas oficiais: a data do banco pode divergir
+     em poucos dias da publicada pela ABCCC (Esteio está 26/11 no banco e
+     30/11 no calendário oficial). Casar só cidade+data exata deixava essas
+     provas sem tipo e elas continuavam contando como credenciadora. */
+  const porCidade = new Map();
   (BASE_OFICIAL.calendario || []).forEach(c => {
-    oficial.set(norm(String(c.cidade || '')) + '|' + String(c.data || ''), c.tipo || '');
+    const k = norm(String(c.cidade || ''));
+    if (!porCidade.has(k)) porCidade.set(k, []);
+    porCidade.get(k).push({ data: String(c.data || ''), tipo: c.tipo || '' });
   });
+  const tipoDaBase = (cidade, data) => {
+    const lista = porCidade.get(norm(String(cidade || ''))) || [];
+    if (!lista.length) return '';
+    const exato = lista.find(o => o.data === String(data || ''));
+    if (exato) return exato.tipo;
+    /* sem data exata: a mais próxima, se estiver a até 5 dias */
+    const alvo = Date.parse(String(data || ''));
+    if (isNaN(alvo)) return lista[0].tipo;
+    let melhor = null, menor = Infinity;
+    lista.forEach(o => {
+      const d = Math.abs(Date.parse(o.data) - alvo);
+      if (d < menor) { menor = d; melhor = o; }
+    });
+    return (melhor && menor <= 5 * 86400000) ? melhor.tipo : '';
+  };
   S.calendario = S.calendario.map(x => {
     const origem = x.tipo_abccc || x.subtipo ||
-      oficial.get(norm(String(x.cidade || '')) + '|' + String(x.data || '')) || '';
+      tipoDaBase(x.cidade, x.data) || '';
     if (!origem) return x;
     const correto = tipoDe(origem);
     if (correto === x.tipo) return x;
@@ -3358,7 +3379,7 @@ function rodapeHTML() {
         <h4>Privacidade</h4>
         <p>Contato de anunciante protegido. Dados pessoais mínimos. Política de correção e exclusão na área do usuário.</p>
         <p class="mini">Ciclo ${esc(S.cicloAtivo)}${dataCarga() ? ' · dados de ' + dataCarga() : ''}</p>
-        <p class="mini fraco" title="Versão do site">versão 2026-11-29 10:14 · 3b1ba38</p>
+        <p class="mini fraco" title="Versão do site">versão 2026-11-29 10:17 · 5a9e325</p>
       </div>
     </div>
   </div></footer>`;
