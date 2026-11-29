@@ -3291,7 +3291,7 @@ function rodapeHTML() {
         <h4>Privacidade</h4>
         <p>Contato de anunciante protegido. Dados pessoais mínimos. Política de correção e exclusão na área do usuário.</p>
         <p class="mini">Ciclo ${esc(S.cicloAtivo)}${dataCarga() ? ' · dados de ' + dataCarga() : ''}</p>
-        <p class="mini fraco" title="Versão do site">versão 2026-11-29 09:55 · bfaae07</p>
+        <p class="mini fraco" title="Versão do site">versão 2026-11-29 10:00 · c658302</p>
       </div>
     </div>
   </div></footer>`;
@@ -12589,7 +12589,16 @@ function svgIcone(chave, tam) {
    preenchido, item inválido é descartado. Sempre devolve 6 posições. */
 function menuInferior() {
   const salvo = (S.config && Array.isArray(S.config.menu)) ? S.config.menu : null;
-  const base = salvo && salvo.length ? salvo : MENU_PADRAO;
+  const base = salvo && salvo.length ? salvo.map(m => ({ ...m })) : MENU_PADRAO.map(m => ({ ...m }));
+  /* MIGRAÇÃO: a configuração salva no banco ainda aponta "Notícias" no
+     último item (era assim quando o menu nasceu). O dono pediu que ali
+     ficasse "Mais", abrindo o menu lateral. Em vez de exigir que ele
+     reconfigurasse no painel, o item de Notícias é trocado aqui — a
+     notícia continua acessível pela gaveta, que lista todas as funções. */
+  const iNot = base.findIndex(m => String(m.destino || '').replace(/^#\/?/, '') === 'noticias');
+  if (iNot >= 0 && !base.some(m => String(m.destino || '') === '#mais')) {
+    base[iNot] = { ...base[iNot], rotulo: 'Mais', icone: 'mais', destino: '#mais', ativo: true };
+  }
   const saida = [];
   for (let i = 0; i < 6; i++) {
     const m = base[i] || {};
