@@ -3573,7 +3573,7 @@ function rodapeHTML() {
         <h4>Privacidade</h4>
         <p>Contato de anunciante protegido. Dados pessoais mínimos. Política de correção e exclusão na área do usuário.</p>
         <p class="mini">Ciclo ${esc(S.cicloAtivo)}${dataCarga() ? ' · dados de ' + dataCarga() : ''}</p>
-        <p class="mini fraco" title="Versão do site">versão 2026-11-29 16:45 · 3e38f95</p>
+        <p class="mini fraco" title="Versão do site">versão 2026-11-29 19:20 · 78eee21</p>
       </div>
     </div>
   </div></footer>`;
@@ -11273,8 +11273,9 @@ function adFicha() {
              style="display:none" onchange="fichasUpload()">
       <button class="btn verde fc-btn-up" onclick="document.getElementById('fcArquivo').click()">
         📷 Enviar as fichas (foto, print ou várias de uma vez)</button>
-      <span class="mini fraco">PNG, JPG, PDF ou texto. Pode escolher <b>várias fichas na mesma leva</b>,
-        da mesma prova e categoria — cada arquivo vira um conjunto.</span>
+      <span class="mini fraco">PNG, JPG, PDF ou texto. Pode escolher <b>várias fichas na mesma leva</b> —
+        cada arquivo vira um conjunto, e a ficha <b>do grupo A ou do grupo B</b> é
+        reconhecida sozinha, pela etapa de Campo.</span>
     </div>
     <div id="fcLeitura" class="mt"></div>
 
@@ -11389,7 +11390,32 @@ async function fichaUpload() {
 
     prog('interpretando os campos…');
     const lido = fichaDoTexto(texto);
-    fichaPreencher(lido, texto);
+
+    /* A FICHA DIZ O GRUPO PELAS ETAPAS (A tem Campo I e Campo II, B não).
+       Se ela não bate com a categoria escolhida, troco a categoria para a
+       primeira do grupo certo ANTES de desenhar os campos — senão as duas
+       etapas de Campo caíam fora e a média saía dividida pelo divisor
+       errado. O aviso vai junto, para você conferir. */
+    let trocouGrupo = '';
+    if (lido.grupo) {
+      const atual = ($('#fcCat') || {}).value || '';
+      const catAtual = CATEGORIAS.find(c => c.id === atual);
+      if (catAtual && catAtual.grupo !== lido.grupo) {
+        /* mantém a categoria quando existe a mesma em outro grupo (Amador A/B) */
+        const irma = CATEGORIAS.find(c => c.grupo === lido.grupo
+          && c.nome === catAtual.nome.replace(/\s*[AB]$/, '')
+          && c.id !== catAtual.id);
+        const alvo = irma || CATEGORIAS.find(c => c.grupo === lido.grupo);
+        if (alvo) {
+          $('#fcCat').value = alvo.id;
+          fichaEtapas();
+          trocouGrupo = `Esta ficha é do <b>grupo ${lido.grupo}</b> (${esc(lido.grupoMotivo)}). `
+            + `Troquei a categoria para <b>${esc(alvo.nome)}</b> — confira se é a certa.`;
+        }
+      }
+    }
+
+    fichaPreencher(lido, texto, trocouGrupo);
   } catch (e) {
     alvo.innerHTML = `<div class="aviso aviso-erro"><b>Não consegui ler esta ficha.</b><br>${esc(e.message || e)}
       <div class="mini mt-sm">Você pode preencher os campos à mão abaixo — a conferência é a mesma.</div></div>`;
@@ -11416,7 +11442,7 @@ async function fichaOCRImagem(arquivo, prog) {
 }
 
 /* joga os campos lidos nos inputs, avisando o que ficou de fora */
-function fichaPreencher(lido, texto) {
+function fichaPreencher(lido, texto, avisoGrupo) {
   const alvo = $('#fcLeitura');
   const falta = fichaPendencias(lido);
 
@@ -11441,6 +11467,7 @@ function fichaPreencher(lido, texto) {
 
   const numEtapas = lido.notas.length;
   alvo.innerHTML = `
+    ${avisoGrupo ? `<div class="aviso aviso-info">${avisoGrupo}</div>` : ''}
     <div class="aviso ${falta.length ? 'aviso-atencao' : 'aviso-sucesso'}">
       <b>${numEtapas} média(s) lida(s)</b>${lido.cavalo ? ' · ' + esc(lido.cavalo) : ''}${lido.ginete ? ' · ' + esc(lido.ginete) : ''}.
       ${falta.length ? `<br><b>Confira à mão:</b> ${falta.join(', ')}.` : ''}
@@ -12680,6 +12707,11 @@ function fichaNome(s) {
   n = n.replace(/^\s*(nome\s+d[oa]\s+)?(cavalo|animal|ginete|propriet[aá]rio|competidor|expositor|m[aã]e|pai)\s*[:\-–—]\s*/i, '');
   /* sem dois-pontos, só quando o resto não é um nome de verdade */
   n = n.replace(/^\s*(nome\s+d[oa]\s+cavalo|nome\s+d[oa]\s+ginete)\s*[:\-–—]\s*/i, '');
+  /* O NOME DO CAVALO VEM COM O LINK DA GERAÇÃO NA MESMA LINHA:
+     "PANUELO DO MAKO  5ª Geração" virava "PANUELO DO MAKO 5ª Geração",
+     e o conjunto era criado com esse rabo. A geração tem campo próprio. */
+  n = n.replace(/\s*\d{1,2}\s*[ªa°º]?\s*gera[cç][aã]o\s*$/i, '')
+       .replace(/\s*[ªa°º]\s*gera[cç][aã]o\s*$/i, '');
   n = n.replace(/^[:\s\-–—]+|[:\s\-–—]+$/g, '')
        .replace(/\s+/g, ' ')
        .trim();
@@ -12706,7 +12738,8 @@ function fichaEhMoldura(linha) {
   if (/notas do animal/.test(t)) return true;
   /* abas: qualquer combinação só dessas palavras */
   const tokens = t.split(' ').filter(Boolean);
-  const abas = new Set(['detalhes', 'midia', 'historico', 'media', 'categoria', 'voltar', 'compartilhar']);
+  const abas = new Set(['detalhes', 'midia', 'historico', 'estatistica', 'media',
+    'categoria', 'voltar', 'compartilhar', 'geracao']);
   if (tokens.length && tokens.every(x => abas.has(x))) return true;
   return false;
 }
@@ -12719,7 +12752,8 @@ function fichaDoTexto(texto) {
     .filter(Boolean);
 
   const r = { cavalo: '', ginete: '', mae: '', pai: '', box: null, geracao: '',
-              notas: [], naoReconhecido: [], bruto: String(texto || '') };
+              notas: [], naoReconhecido: [], bruto: String(texto || ''),
+              grupo: null, grupoMotivo: '' };
 
   const mangueiras = [];   /* "Mangueira" sem número, resolvida pela ordem */
   let candidatoCavalo = '';
@@ -12806,7 +12840,44 @@ function fichaDoTexto(texto) {
     if (alt) r.cavalo = fichaNome(alt);
   }
 
+  /* grupo (A/B) deduzido das etapas que a ficha traz */
+  const g = fichaGrupo(r, texto);
+  r.grupo = g.grupo; r.grupoMotivo = g.motivo;
+
   return r;
+}
+
+/* =====================================================================
+   GRUPO DA FICHA (A ou B) — a ficha NÃO diz a categoria, mas diz o grupo
+   pelo número de etapas:
+
+     Grupo A: 8 etapas — Andaduras, Figura, VSP/Esb, Mangueira I,
+              CAMPO I, Mangueira II, Bayard/Sarmento, CAMPO II
+     Grupo B: 6 etapas — as mesmas SEM as duas de Campo (Art. 11, IV:
+              categoria B não tem etapa de Campo)
+
+   Antes, uma ficha do grupo A lida numa categoria B perdia Campo I e
+   Campo II em silêncio, e a média saía dividida por 6 em vez de 8.
+   ===================================================================== */
+function fichaGrupo(f, texto) {
+  const notas = (f && f.notas) || [];
+  const temCampo = notas.some(n => n.etapaId === 'campo1' || n.etapaId === 'campo2');
+
+  /* 1) o grupo escrito na própria ficha vence */
+  const t = fichaRotulo(texto || '');
+  const m = t.match(/grupo\s*([ab])\b/) || t.match(/categoria\s*([ab])\b/);
+  if (m) return { grupo: m[1].toUpperCase(), motivo: 'escrito na ficha' };
+
+  /* 2) a presença de Campo decide */
+  if (temCampo) return { grupo: 'A', motivo: 'a ficha traz Campo I e Campo II' };
+
+  /* 3) seis etapas completas, sem Campo: é B */
+  const ESSENCIAIS = ['andadura', 'figura', 'vsp-esb', 'mangueira1', 'mangueira2', 'bayard'];
+  const temTodas = ESSENCIAIS.every(id => notas.some(n => n.etapaId === id));
+  if (temTodas && notas.length === 6) {
+    return { grupo: 'B', motivo: 'seis etapas, sem etapa de Campo' };
+  }
+  return { grupo: null, motivo: 'não deu para dizer o grupo' };
 }
 
 /* o que ficou faltando, para avisar antes de gravar */
@@ -13023,7 +13094,7 @@ async function fichasUpload() {
   for (let i = 0; i < arquivos.length; i++) {
     const f = arquivos[i];
     const linha = { nome: f.name, cavalo: '', ginete: '', notas: [], soma: 0,
-      divisor, media: null, erro: null, status: 'lendo' };
+      divisor, grupoCat: grupo, cat, catFinal: cat, media: null, erro: null, status: 'lendo' };
     FICHAS_LOTE.push(linha);
     desenharLote(`Lendo ${i + 1} de ${arquivos.length}: ${f.name}`);
 
@@ -13034,15 +13105,68 @@ async function fichasUpload() {
       linha.ginete = (lido.ginete || '').trim();
       linha.notas = (lido.notas || []).filter(n => n && n.valor != null);
       linha.soma = linha.notas.reduce((a, n) => a + Number(n.valor || 0), 0);
-      linha.media = linha.notas.length
-        ? Math.round(linha.soma / divisor * 1000) / 1000 : null;
       linha.pai = lido.pai || ''; linha.mae = lido.mae || '';
       linha.box = lido.box != null ? lido.box : '';
-      linha.status = (linha.cavalo && linha.ginete) ? 'ok' : 'incompleta';
+      linha.geracao = lido.geracao || '';
+
+      /* GRUPO DA FICHA x GRUPO DA CATEGORIA ESCOLHIDA.
+         A ficha A tem 8 etapas (com Campo I e Campo II); a B tem 6.
+         Se não bater, a média sairia errada — então a linha avisa e não
+         entra em silêncio na categoria errada. */
+      linha.grupoFicha = lido.grupo || null;
+      linha.grupoMotivo = lido.grupoMotivo || '';
+      const conflito = linha.grupoFicha && linha.grupoFicha !== grupo;
+
+      /* etapas que a ficha trouxe e que não existem no grupo escolhido */
+      const idsGrupo = new Set((grupo === 'B' ? ETAPAS_B : ETAPAS_A).map(e => e.id));
+      linha.sobrando = linha.notas.filter(n => !idsGrupo.has(n.etapaId));
+
+      /* o divisor é o do grupo da CATEGORIA (é onde vai gravar), mas só
+         quando não há conflito — com conflito a média não é calculada */
+      linha.divisor = divisor;
+      linha.media = (!conflito && linha.notas.length)
+        ? Math.round(linha.soma / divisor * 1000) / 1000 : null;
+
+      /* etapas do grupo que a ficha não trouxe: a média fica menor que a
+         real, então isso precisa aparecer na conferência */
+      const etapasGrupo = grupo === 'B' ? ETAPAS_B : ETAPAS_A;
+      linha.faltando = etapasGrupo.filter(e => !linha.notas.some(n => n.etapaId === e.id));
+
       if (!linha.cavalo || !linha.ginete) {
         linha.erro = 'Não achei ' + [!linha.cavalo ? 'o cavalo' : '', !linha.ginete ? 'o ginete' : '']
           .filter(Boolean).join(' e ') + ' nesta ficha.';
+      } else if (conflito) {
+        /* GRUPO DIFERENTE DA LEVA: em vez de barrar, dá à linha a categoria
+           equivalente do grupo da ficha. Leva mista (A e B juntos) é o caso
+           normal de quem transcreve um caderno inteiro. A troca aparece na
+           linha e você pode desfazer no seletor da própria linha. */
+        const irma = categoriaIrma(cat, linha.grupoFicha);
+        if (irma) {
+          linha.catFinal = irma.id;
+          linha.trocouPara = irma;
+          /* refaz a conta com as etapas e o divisor do grupo certo */
+          const et = linha.grupoFicha === 'B' ? ETAPAS_B : ETAPAS_A;
+          linha.divisor = et.length;
+          const idsEt = new Set(et.map(e => e.id));
+          linha.sobrando = linha.notas.filter(n => !idsEt.has(n.etapaId));
+          linha.faltando = et.filter(e => !linha.notas.some(n => n.etapaId === e.id));
+          linha.media = linha.notas.length ? Math.round(linha.soma / linha.divisor * 1000) / 1000 : null;
+          linha.erro = linha.faltando.length
+            ? `Lidas ${linha.notas.length} de ${et.length} etapas — falta `
+              + linha.faltando.map(e => e.nome).join(', ') + '.'
+            : null;
+        } else {
+          linha.erro = `Esta ficha é do grupo ${linha.grupoFicha} (${linha.grupoMotivo}) e a categoria `
+            + `escolhida é do grupo ${grupo}.`;
+        }
+      } else if (linha.notas.length && linha.faltando.length) {
+        linha.erro = `Lidas ${linha.notas.length} de ${etapasGrupo.length} etapas — falta `
+          + linha.faltando.map(e => e.nome).join(', ') + '.';
       }
+      const resolvido = !conflito || linha.catFinal !== cat;
+      linha.status = (linha.cavalo && linha.ginete && resolvido && linha.media != null)
+        ? (linha.faltando.length ? 'incompleta' : 'ok') : 'incompleta';
+      if (linha.status === 'ok') linha.erro = null;
     } catch (e) {
       linha.status = 'erro';
       linha.erro = e.message || 'não consegui ler';
@@ -13079,6 +13203,10 @@ function desenharLote(msg) {
 
   const ok = FICHAS_LOTE.filter(l => l.status === 'ok' && l.media != null).length;
   const pend = FICHAS_LOTE.length - ok;
+  const comA = FICHAS_LOTE.filter(l => l.grupoFicha === 'A').length;
+  const comB = FICHAS_LOTE.filter(l => l.grupoFicha === 'B').length;
+  const grupoCat = (CATEGORIAS.find(c => c.id === (($('#fcCat') || {}).value || 'amador-a')) || {}).grupo || 'A';
+  const conflitoGrupo = FICHAS_LOTE.some(l => l.grupoFicha && l.grupoFicha !== grupoCat);
 
   alvo.innerHTML = `
     <div class="lote-cab">
@@ -13087,6 +13215,12 @@ function desenharLote(msg) {
         ${ok} pronta(s) para gravar${pend ? ` · ${pend} precisam de atenção` : ''}</span>
     </div>
     ${msg ? `<div class="mini fraco">${esc(msg)}</div>` : ''}
+    <div class="mini fraco">Lidas: ${comA} do grupo A (8 etapas)${comB ? ` · ${comB} do grupo B (6 etapas)` : ''}
+      · gravando em categoria do grupo ${grupoCat}</div>
+    ${conflitoGrupo ? `<div class="aviso aviso-info mini mt-sm">
+      Esta leva mistura os grupos A e B. Cada ficha vai para a categoria do próprio
+      grupo (a mesma troca aparece no seletor de cada linha e você pode mudar),
+      com o divisor certo: <b>A soma 8 etapas, B soma 6</b>.</div>` : ''}
     <div class="lote-lista">
       ${FICHAS_LOTE.map((l, i) => linhaLote(l, i)).join('')}
     </div>
@@ -13101,6 +13235,21 @@ function desenharLote(msg) {
 
 function linhaLote(l, i) {
   const ruim = l.status === 'erro' || l.status === 'incompleta';
+  const grupoTxt = l.grupoFicha
+    ? `<span class="selo ${l.grupoFicha === (l.grupoCat || l.grupoFicha) ? 'selo-verde' : 'selo-ouro'}">ficha do grupo ${l.grupoFicha}</span>`
+    : '';
+  /* a conferência das etapas, uma a uma, SEMPRE na ordem do regulamento
+     (Andadura, Figura, VSP, Mangueira 1, Campo 1, Mangueira 2, Bayard,
+     Campo 2) — o OCR devolve as linhas fora de ordem e a conferência fica
+     confusa se eu repetir a ordem da leitura. */
+  const ordem = ETAPAS_A.concat(ETAPAS_B).map(e => e.id);
+  const etapas = (l.notas || []).slice()
+    .sort((x, y) => ordem.indexOf(x.etapaId) - ordem.indexOf(y.etapaId))
+    .map(n => {
+      const et = (ETAPAS_A.concat(ETAPAS_B)).find(e => e.id === n.etapaId) || { nome: n.etapaId };
+      return `<span class="mini">${esc(et.nome)} <b>${num(n.valor, 3)}</b></span>`;
+    }).join('');
+  const faltando = (l.faltando || []);
   return `<div class="lote-item ${ruim ? 'ruim' : l.status === 'lendo' ? 'lendo' : 'boa'}">
     <div class="lote-num">${i + 1}</div>
     <div class="lote-campos">
@@ -13112,6 +13261,15 @@ function linhaLote(l, i) {
         <div class="campo" style="flex:0 0 84px"><label>Média</label>
           <input value="${l.media == null ? '' : num(l.media, 3)}" readonly class="ro"></div>
       </div>
+      <div class="linha-form" style="margin-top:4px">
+        <div class="campo" style="flex:0 0 auto;min-width:132px"><label style="font-size:.7rem">Categoria desta ficha</label>
+          <select onchange="fichaLoteCategoria(${i},this.value)" style="padding:4px 6px;font-size:.82rem">
+            ${CATEGORIAS.map(c => `<option value="${c.id}" ${(l.catFinal || l.cat) === c.id ? 'selected' : ''}>${esc(c.nome)} (${c.grupo})</option>`).join('')}
+          </select></div>
+        ${l.trocouPara ? `<span class="mini fraco" style="align-self:flex-end;padding-bottom:4px">ajustada para o grupo ${l.grupoFicha} da ficha</span>` : ''}
+      </div>
+      <div class="lote-etapas">${grupoTxt}${etapas || '<span class="mini fraco">nenhuma média lida</span>'}</div>
+      ${faltando.length ? `<div class="mini aviso-txt">Faltou: ${faltando.map(e => esc(e.nome)).join(', ')}</div>` : ''}
       <div class="mini fraco">
         ${l.notas.length} média(s) lida(s)
         ${l.erro ? ` · <b class="aviso-txt">${esc(l.erro)}</b>` : ''}
@@ -13176,16 +13334,25 @@ function fichasGravarLote() {
   const boas = FICHAS_LOTE.filter(l => l.status === 'ok' && l.media != null && l.cavalo.trim() && l.ginete.trim());
   if (!boas.length) { toast('Nenhuma ficha pronta para gravar.', 'erro'); return; }
 
-  const grupo = (CATEGORIAS.find(c => c.id === cat) || {}).grupo || 'A';
-  const divisor = grupo === 'B' ? 6 : 8;
   const cicloLido = ev ? ev.ciclo : (dadosProva && dadosProva.ciclo);
 
-  const aceitos = boas.map(l => ({
-    cat, cavalo: l.cavalo.trim(), ginete: l.ginete.trim(),
-    registro: '', box: l.box || null, mae: l.mae || '', pai: l.pai || '',
-    notas: l.notas, quantidade: l.notas.length, soma: l.soma, divisor,
-    esperado: divisor, media: l.media, problema: null
-  }));
+  /* CADA LINHA GRAVA NA SUA CATEGORIA: a leva pode misturar ficha do grupo
+     A (8 etapas) e do grupo B (6 etapas) e o divisor é diferente. Usar a
+     categoria do campo para todas gravava a ficha B com divisor 8. */
+  const aceitos = boas.map(l => {
+    const catL = l.catFinal || l.cat || cat;
+    const g = (CATEGORIAS.find(c => c.id === catL) || {}).grupo || 'A';
+    const div = g === 'B' ? ETAPAS_B.length : ETAPAS_A.length;
+    const notasL = l.notas.filter(n => (g === 'B' ? ETAPAS_B : ETAPAS_A).some(e => e.id === n.etapaId));
+    const somaL = notasL.reduce((a, n) => a + Number(n.valor || 0), 0);
+    return {
+      cat: catL, cavalo: l.cavalo.trim(), ginete: l.ginete.trim(),
+      registro: '', box: l.box || null, mae: l.mae || '', pai: l.pai || '',
+      notas: notasL, quantidade: notasL.length, soma: somaL, divisor: div,
+      esperado: div, media: notasL.length ? Math.round(somaL / div * 1000) / 1000 : null,
+      problema: null
+    };
+  });
 
   const plano = {
     modelo: 'ficha', nomeArquivo: `Fichas em lote — ${categoriaDe(cat).nome}`,
@@ -13211,7 +13378,10 @@ function fichasGravarLote() {
   recalcularProva(plano.eventoId);
   salvar();
 
-  const msg = `<b>${aceitos.length} ficha(s) gravada(s)</b> em ${esc(categoriaDe(cat).nome)}`
+  const porCat = {};
+  aceitos.forEach(a => { porCat[a.cat] = (porCat[a.cat] || 0) + 1; });
+  const resumoCat = Object.keys(porCat).map(k => `${porCat[k]} em ${esc(categoriaDe(k).nome)}`).join(', ');
+  const msg = `<b>${aceitos.length} ficha(s) gravada(s)</b>: ${resumoCat}`
     + ` · ${r.criados} cadastro(s) criado(s), ${r.atualizados} atualizado(s).`
     + (dadosProva ? ` A prova <b>${esc(dadosProva.nome)}</b> foi criada como rascunho.` : '')
     + ` <a href="#/admin/sumulas">Conferir as médias</a>.`;
@@ -13219,6 +13389,45 @@ function fichasGravarLote() {
   FICHA_MSG = msg;
   toast('Leva de fichas gravada.');
   render();
+}
+
+
+/* categoria equivalente no outro grupo: Amador A ↔ Amador B, Master A ↔
+   Master B. Sem par (Sênior A, Feminina) devolve a primeira do grupo. */
+function categoriaIrma(catId, grupoNovo) {
+  const atual = CATEGORIAS.find(c => c.id === catId);
+  if (!atual || atual.grupo === grupoNovo) return atual || null;
+  const base = atual.nome.replace(/\s*[AB]$/, '').trim();
+  const par = CATEGORIAS.find(c => c.grupo === grupoNovo && c.nome.replace(/\s*[AB]$/, '').trim() === base);
+  return par || CATEGORIAS.find(c => c.grupo === grupoNovo) || null;
+}
+
+
+/* troca a categoria de UMA linha da leva (a leva pode ter ficha A e B) */
+function fichaLoteCategoria(i, catId) {
+  const l = FICHAS_LOTE[i];
+  if (!l) return;
+  const cat = CATEGORIAS.find(c => c.id === catId);
+  if (!cat) return;
+  l.catFinal = catId;
+  l.grupoCat = cat.grupo;
+  const et = cat.grupo === 'B' ? ETAPAS_B : ETAPAS_A;
+  l.divisor = et.length;
+  const ids = new Set(et.map(e => e.id));
+  l.ignoradas = l.notas.filter(n => !ids.has(n.etapaId));
+  l.faltando = et.filter(e => !l.notas.some(n => n.etapaId === e.id));
+  l.media = l.notas.length ? Math.round(l.soma / l.divisor * 1000) / 1000 : null;
+
+  const faltaNome = !l.cavalo.trim() || !l.ginete.trim();
+  if (faltaNome) l.erro = 'Informe o cavalo e o ginete.';
+  else if (l.ignoradas.length) l.erro = `${l.ignoradas.length} etapa(s) da ficha não existem em `
+    + `${cat.nome}: ` + l.ignoradas.map(n => n.etapaId).join(', ') + '.';
+  else if (l.faltando.length) l.erro = `Lidas ${l.notas.length} de ${et.length} etapas — falta `
+    + l.faltando.map(e => e.nome).join(', ') + '.';
+  else l.erro = null;
+  l.status = (l.cavalo.trim() && l.ginete.trim() && l.media != null && !l.ignoradas.length)
+    ? (l.faltando.length ? 'incompleta' : 'ok') : 'incompleta';
+  desenharLote();
 }
 
 
@@ -14688,6 +14897,11 @@ table.tabela tbody tr:nth-child(1) td:first-child{font-weight:800;color:var(--az
 .rk .quem b{font-size:13.5px;font-weight:700;color:#0d1424;letter-spacing:-.012em}
 .rk .quem span{font-size:11.5px;color:#7c8698}
 .rk .n{font-size:14px;font-weight:800;color:#0d1424}
+
+/* conferência das etapas dentro de cada linha da leva de fichas */
+.lote-etapas{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:center;margin:6px 0 2px}
+.lote-etapas .mini{background:#f3f6fa;border:1px solid #dde5ef;border-radius:5px;padding:2px 6px}
+.lote-etapas .selo{margin-right:4px}
 
 /* selo verde de habilitado: pílula verde com check branco */
 .selo-ok{
