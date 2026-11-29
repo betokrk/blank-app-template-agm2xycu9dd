@@ -340,8 +340,10 @@ def primeiro_acesso_estado():
     gravação ia só para o navegador de quem transcrevia — a ficha era lida,
     dizia "gravada", e não entrava na base nem no ranking.
     """
-    r = consultar("select count(*) as n from usuario", (), um=True)
-    return jsonify(necessario=(not r or not r["n"]))
+    r = consultar("""select count(*) as n,
+                          count(ultimo_acesso) as entraram
+                     from usuario""", (), um=True)
+    return jsonify(necessario=(not r or not r["entraram"]))
 
 
 @app.post("/api/primeiro-acesso")
@@ -368,9 +370,24 @@ def primeiro_acesso_criar():
     con = db()
     import psycopg2.extras
     with con.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
-        cur.execute("select count(*) as n from usuario")
-        if cur.fetchone()["n"]:
-            return jsonify(erro="Este portal já tem usuário. Entre com a sua conta."), 409
+        cur.execute("""select count(*) as n, count(ultimo_acesso) as entraram
+                         from usuario""")
+        c = cur.fetchone()
+        if c["entraram"]:
+            return jsonify(erro="Este portal já tem usuário ativo. Entre com a sua conta."), 409
+        if c["n"]:
+            # existe usuário criado no boot mas NUNCA usado (sem ultimo_acesso):
+            # é o caso do portal publicado com ADMIN_EMAIL/ADMIN_SENHA definidos
+            # e ninguém sabendo a senha. Redefine esse primeiro acesso em vez
+            # de travar o portal para sempre.
+            cur.execute("""update usuario
+                              set nome = %s, email = %s, senha_hash = %s,
+                                  papel = 'superadmin', ativo = true
+                            where id = (select id from usuario order by id limit 1)
+                        returning id""", (nome, email, hash_senha(senha)))
+            uid = cur.fetchone()["id"]
+            con.commit()
+            return jsonify(ok=True, id=uid, email=email, redefinido=True)
         cur.execute("""
             insert into usuario (nome, email, senha_hash, papel)
             values (%s,%s,%s,'superadmin') returning id""",
