@@ -551,7 +551,8 @@ function aplicarCiclosDaAPI(ciclos) {
   if (!Array.isArray(ciclos) || !ciclos.length) return;
   S.ciclos = ciclos.map(c => ({
     id: c.id, nome: c.nome,
-    inicio: c.id + '-01-01', fim: c.id + '-12-31',
+    inicio: (typeof periodoDoCiclo === 'function' ? periodoDoCiclo(c.id).inicio : c.id + '-09-01'),
+    fim: (typeof periodoDoCiclo === 'function' ? periodoDoCiclo(c.id).fim : c.id + '-08-31'),
     status: c.disponivel ? 'publicado' : 'indisponivel',
     doc: c.documento || '',
     disponivel: !!c.disponivel,
@@ -847,7 +848,7 @@ function gerarBase() {
   /* ciclos disponíveis */
   S.ciclos = BASE_OFICIAL.ciclos.map(c => ({
     id: c.id, nome: c.nome,
-    inicio: c.id + '-01-01', fim: c.id + '-12-31',
+    inicio: periodoDoCiclo(c.id).inicio, fim: periodoDoCiclo(c.id).fim,
     status: c.disponivel ? 'publicado' : 'indisponivel',
     doc: c.fonte || 'Ranking ainda não publicado para este ciclo',
     aprovadoPor: 'ABCCC — Setor de Provas e Núcleos',
@@ -1128,7 +1129,7 @@ function gerarBase() {
     /* 'Parafreio' e 'Freio do Proprietário' também são provas do freio:
        ficam marcadas para a tela poder nomear corretamente. */
     subtipo: c.tipo || '',
-    ciclo: c.data >= '2026-10-17' ? '2027' : '2026'
+    ciclo: cicloDaData(c.data)
   }));
 
   /* banners de demonstração — para ver onde ficam e como rotacionam */
@@ -1404,6 +1405,36 @@ function normalizarCadastros() {
   return mexidos;
 }
 
+/* =====================================================================
+   PERÍODO DO CICLO — SETEMBRO A AGOSTO
+
+   O ciclo não é o ano civil: o ciclo "2027" começa em 01/09/2026 e vai
+   até 31/08/2027 (regra do dono, e é o que o calendário oficial da ABCCC
+   mostra: a primeira prova é 30/11/2026 e a última 04/08/2027).
+   Toda data do portal passa a ser classificada por esta função, em vez de
+   por um corte fixo inventado.
+   ===================================================================== */
+function cicloDaData(data) {
+  const s = String(data || '').slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return '';
+  const ano = Number(s.slice(0, 4));
+  const mes = Number(s.slice(5, 7));
+  /* de setembro em diante já pertence ao ciclo do ano seguinte */
+  return String(mes >= 9 ? ano + 1 : ano);
+}
+/* primeiro e último dia do ciclo, para exibir e filtrar */
+function periodoDoCiclo(id) {
+  const a = Number(id);
+  if (!a) return { inicio: '', fim: '' };
+  return { inicio: (a - 1) + '-09-01', fim: a + '-08-31' };
+}
+/* texto curto: "set/2026 a ago/2027" */
+function periodoTexto(id) {
+  const a = Number(id);
+  if (!a) return '';
+  return 'set/' + (a - 1) + ' a ago/' + a;
+}
+
 /* ciclo do painel: garante os campos que as telas leem. `ciclos` passou a
    ser persistido, então um valor gravado por versão anterior (ou criado
    sem regra) chegava sem `regra` e a tela de Ciclos morria no
@@ -1419,8 +1450,11 @@ function normalizarCiclos() {
       if (c.regra[k] == null) { c.regra[k] = padrao[k]; mexidos++; }
     });
     if (!c.nome) { c.nome = 'Ciclo ' + c.id; mexidos++; }
-    if (!c.inicio) { c.inicio = c.id + '-01-01'; mexidos++; }
-    if (!c.fim) { c.fim = c.id + '-12-31'; mexidos++; }
+    /* o ciclo vai de setembro a agosto: um valor em ano civil gravado por
+       versão anterior é corrigido aqui */
+    const per = periodoDoCiclo(c.id);
+    if (c.inicio !== per.inicio) { c.inicio = per.inicio; mexidos++; }
+    if (c.fim !== per.fim) { c.fim = per.fim; mexidos++; }
     if (!c.etapasPorGrupo) { c.etapasPorGrupo = { A: ETAPAS_A, B: ETAPAS_B }; mexidos++; }
     if (!c.doc) { c.doc = 'Regulamento do Freio do Proprietário — ciclo ' + c.id; mexidos++; }
   });
@@ -1490,7 +1524,7 @@ function normalizarTiposCalendario() {
           tipo_abccc: c.tipo || '',
           tipo: tipoCalendario(c.tipo),
           subtipo: c.tipo || '',
-          ciclo: c.data >= '2026-10-17' ? '2027' : '2026'
+          ciclo: cicloDaData(c.data)
       });
     });
     /* prova cadastrada À MÃO no painel (não veio da base) continua valendo:
@@ -2061,7 +2095,7 @@ const CSS = `
   --azul:#1b3a5c; --azul-2:#2b5480; --dourado:#b8862b; --vermelho:#a63a30;
   --texto:#241d16; --texto-fraco:#736857; --linha:#e2d9c8; --linha-2:#efe8db;
   --raio:14px; --sombra:0 1px 2px rgba(36,29,22,.06),0 8px 24px rgba(36,29,22,.06);
-  --topo:29px;
+  --topo:112px;
 }
 *{box-sizing:border-box}
 html,body{max-width:100%;overflow-x:hidden}
@@ -3026,9 +3060,15 @@ function marcaLogo() {
 
 function topoHTML(rota) {
   const logado = !!SESSAO;
-  /* O mesmo cabeçalho da home, 50% mais fino: marca (logo + nome + barras
-     ouro/azul), a lupa, o sino e a gaveta. A logo é a mesma da home. */
-  return `<header class="topo"><div class="wrap topo-in">
+  /* O MESMO cabeçalho da home, reduzido 50%: a mesma fotografia, a mesma
+     logo dos 15 anos, o mesmo nome e as mesmas barras ouro/azul, com as
+     ações (lupa, sino, gaveta) no canto. A home tem 224px de foto, a
+     interna 112px; a logo da home tem 64px, a interna 32px. */
+  const foto = esc((S.config && S.config.fotoHero) || (typeof FOTO_HERO === 'string' ? FOTO_HERO : ''));
+  return `<header class="topo">
+  <div class="topo-foto" style="background-image:url(${foto})"></div>
+  <div class="topo-veu"></div>
+  <div class="wrap topo-in">
     <a class="marca" href="#/inicio" aria-label="Portal Freio do Proprietário">
       ${marcaLogo()}
       <span class="cm-txt">
@@ -3037,16 +3077,18 @@ function topoHTML(rota) {
       </span>
     </a>
     <span class="esp"></span>
-    <button type="button" class="cab-ic" id="btnBuscaTopo" aria-label="Buscar no portal">
-      <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M16.5 16.5 21 21"/></svg>
-    </button>
-    <a class="cab-ic" href="#/noticias" aria-label="Notícias">
-      <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8.6a6 6 0 1 0-12 0c0 4.1-1.4 5.4-1.4 5.4h14.8S18 12.7 18 8.6Z"/><path d="M10.3 17.4a2 2 0 0 0 3.4 0"/></svg>
-    </a>
-    <button class="btn-gaveta" id="btnGaveta" aria-label="Abrir todas as funções" aria-expanded="false"
-      aria-controls="gavetaMenu">
-      <span class="trilha"></span><span class="trilha"></span><span class="trilha"></span>
-    </button>
+    <div class="cab-acoes">
+      <button type="button" class="cab-ic" id="btnBuscaTopo" aria-label="Buscar no portal">
+        <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M16.5 16.5 21 21"/></svg>
+      </button>
+      <a class="cab-ic" href="#/noticias" aria-label="Notícias">
+        <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8.6a6 6 0 1 0-12 0c0 4.1-1.4 5.4-1.4 5.4h14.8S18 12.7 18 8.6Z"/><path d="M10.3 17.4a2 2 0 0 0 3.4 0"/></svg>
+      </a>
+      <button class="btn-gaveta" id="btnGaveta" aria-label="Abrir todas as funções" aria-expanded="false"
+        aria-controls="gavetaMenu">
+        <span class="trilha"></span><span class="trilha"></span><span class="trilha"></span>
+      </button>
+    </div>
     <nav class="menu" id="menuPrincipal" aria-label="Menu principal">
       ${MENU.map(([id, rot]) => `<a href="#/${id}" class="${rota === id ? 'on' : ''}">${rot}</a>`).join('')}
       ${Motor.ehAdmin() ? `<a href="#/admin" class="${rota.startsWith('admin') ? 'on' : ''}">Administração</a>` : ''}
@@ -3430,7 +3472,7 @@ function rodapeHTML() {
         <h4>Privacidade</h4>
         <p>Contato de anunciante protegido. Dados pessoais mínimos. Política de correção e exclusão na área do usuário.</p>
         <p class="mini">Ciclo ${esc(S.cicloAtivo)}${dataCarga() ? ' · dados de ' + dataCarga() : ''}</p>
-        <p class="mini fraco" title="Versão do site">versão 2026-11-29 11:58 · 1e56f51</p>
+        <p class="mini fraco" title="Versão do site">versão 2026-11-29 14:51 · 483204d</p>
       </div>
     </div>
   </div></footer>`;
@@ -3564,38 +3606,97 @@ function fecharModal() { const m = $('#modalFundo'); if (m) m.remove(); }
    Todo número vem do motor e dos eventos já carregados; nada é inventado.
    ===================================================================== */
 /* =====================================================================
-   ESPAÇO DE BANNER NA HOME
+   CONTAGEM DA TEMPORADA — CADA PROVA NO SEU LUGAR
 
-   Ordem de uso: se houver banner cadastrado para a posição (Admin >
-   Banners), ele aparece. Se não houver, o espaço não fica vazio nem
-   quebrado: mostra um destaque do próprio portal, que o dono troca
-   quando quiser vender o lugar.
+   O dono foi explícito: final de ranking e etapa de ranking NÃO contam
+   como prova credenciadora. O gráfico não soma tudo num número só: a
+   temporada aparece separada por tipo, e o percentual de realizadas usa
+   SÓ as credenciadoras.
+   ===================================================================== */
+function blocoContagem(ciclo, feitasFreio, totalFreio, pctFreio, proxima) {
+  const hoje = hojeISO();
+  const todos = (typeof provasDaTemporada === 'function') ? provasDaTemporada(ciclo) : [];
+  if (!todos.length && !totalFreio) return '';
+
+  const porTipo = {
+    credenciadora: todos.filter(x => x.tipo === 'credenciadora'),
+    freio: todos.filter(x => x.tipo === 'freio'),
+    parafreio: todos.filter(x => x.tipo === 'parafreio'),
+    final: todos.filter(x => x.tipo === 'final'),
+    ranking: todos.filter(x => x.tipo === 'ranking')
+  };
+  const cred = porTipo.credenciadora;
+  const credFeitas = cred.filter(x => x.data <= hoje).length;
+  const credPct = cred.length ? Math.round(credFeitas / cred.length * 100) : 0;
+
+  const linha = (rot, arr, extra) => arr.length ? `<div class="ct-linha">
+      <span class="ct-rot">${rot}</span>
+      <span class="ct-num">${arr.length}</span>
+      <span class="ct-desc">${extra || ''}</span>
+    </div>` : '';
+
+  return `<section class="sec">
+    <div class="sec-cab">
+      <h2>Temporada ${esc(ciclo)}</h2>
+      <a class="sec-ver" href="#/credenciadoras?ciclo=${esc(ciclo)}">Agenda das credenciadoras →</a>
+    </div>
+
+    <div class="card">
+      <div class="ct-topo">
+        <div>
+          <div class="ct-rot-grande">Provas credenciadoras</div>
+          <div class="ct-grande"><b>${credFeitas}</b><span>de ${cred.length} realizadas</span></div>
+        </div>
+        <div class="ct-anel" style="--pct:${credPct}"><span>${credPct}%</span></div>
+      </div>
+      <div class="prog-barra" role="img" aria-label="${credPct}% das credenciadoras realizadas">
+        <span class="prog-feito" style="width:${credPct}%"></span>
+      </div>
+      <div class="prog-leg">
+        <span class="td-par"><i class="dot-azul"></i>${credFeitas} realizadas</span>
+        <span class="td-par"><i class="dot-cinza"></i>${Math.max(cred.length - credFeitas, 0)} a realizar</span>
+      </div>
+      ${proxima ? `<div class="prog-prox">Próxima etapa do freio: <b>${esc(proxima.cidade)}</b> · ${esc(dataBR(proxima.data))}</div>` : ''}
+    </div>
+
+    <div class="card mt">
+      <h3 style="margin-bottom:10px">Composição da temporada</h3>
+      ${linha('Freio do Proprietário', porTipo.freio, `${feitasFreio} de ${totalFreio} realizadas · <a href="#/provas">ver etapas</a>`)}
+      ${linha('Parafreio', porTipo.parafreio, 'prova paralela, não credencia')}
+      ${linha('Credenciadora', cred, 'aberta, mista e de inéditos')}
+      ${linha('Final', porTipo.final, 'conta no ranking, <b>não</b> é credenciadora')}
+      ${linha('Ranking', porTipo.ranking, 'etapa de ranking, <b>não</b> é credenciadora')}
+      <p class="mini fraco" style="margin:10px 0 0">
+        Cada prova entra em um tipo só. Final e ranking aparecem para você conferir a
+        temporada inteira, mas <b>não</b> somam no número de credenciadoras.</p>
+    </div>
+  </section>`;
+}
+
+/* =====================================================================
+   ESPAÇO PUBLICITÁRIO NA HOME (três posições)
+
+   É um ANÚNCIO, não um destaque editorial: tem o selo "Publicidade", o
+   formato horizontal de banner e o conteúdo vem de Admin > Banners, nas
+   posições Home 1 (entre Ranking e Mapa), Home 2 (entre Mapa e Gráfico) e
+   Home 3 (abaixo do Gráfico).
+
+   Sem banner cadastrado o lugar não fica vazio nem vira conteúdo do
+   portal: aparece o espaço comercial ("Anuncie aqui"), que é o que um
+   portal de mídia faz — e é o convite para vender a posição.
    ===================================================================== */
 function slotBanner(pos) {
-  /* uma chamada só: bannerRotativo avança o rodízio a cada leitura */
-  if (typeof bannerRotativo === 'function') {
-    const b = bannerRotativo(pos);
-    if (b) return `<div class="banner-home">${b}</div>`;
-  }
-  const padrao = {
-    home1: { r: 'Calendário', t: 'As 16 etapas do Freio 2027',
-      s: 'Cidades, datas e a próxima prova da temporada', l: '#/provas',
-      c: 'linear-gradient(120deg,#142a44,#1f4e79)' },
-    home2: { r: 'Ranking', t: 'Quem está na frente',
-      s: 'Classificação por categoria, atualizada a cada prova', l: '#/rankings',
-      c: 'linear-gradient(120deg,#3d2b12,#8a6a2a)' },
-    home3: { r: 'Vídeos', t: 'As provas em movimento',
-      s: 'Finais e conjuntos do Freio do Proprietário em vídeo', l: '#/videos',
-      c: 'linear-gradient(120deg,#2a1a2e,#5c3a5e)' }
-  }[pos];
-  if (!padrao) return '';
-  const { ic } = { ic: '' };
+  const cadastrado = (typeof bannerRotativo === 'function') ? bannerRotativo(pos) : '';
+  if (cadastrado) return `<div class="banner-home">${cadastrado}</div>`;
+
   return `<div class="banner-home">
-    <a class="bn-destaque" href="${padrao.l}" style="background:${padrao.c}">
-      <span class="bd-rot">${esc(padrao.r)}</span>
-      <b>${esc(padrao.t)}</b>
-      <span class="bd-sub">${esc(padrao.s)}</span>
-      <span class="bd-seta">→</span>
+    <a class="anuncio-vazio" href="#/sobre" aria-label="Anuncie neste espaço">
+      <span class="av-selo">Publicidade</span>
+      <span class="av-meio">
+        <b>Anuncie aqui</b>
+        <span>Sua marca para criadores de cavalo crioulo do Sul do país</span>
+      </span>
+      <span class="av-cta">Falar com o comercial</span>
     </a>
   </div>`;
 }
@@ -3775,26 +3876,8 @@ function pgInicio(el, r) {
   <!-- Banner: entre o Mapa e o Gráfico -->
   ${slotBanner('home2')}
 
-  <!-- % de provas realizadas vs a realizar (o gráfico que ele pediu de volta) -->
-  ${totalProvas ? `<section class="sec">
-    <div class="sec-cab">
-      <h2>Provas da temporada ${esc(cicloOk)}</h2>
-    </div>
-    <div class="card">
-      <div class="prog-topo">
-        <span class="prog-n"><b>${feitas}</b> de ${totalProvas}</span>
-        <span class="prog-pct">${pctProvas}%</span>
-      </div>
-      <div class="prog-barra" role="img" aria-label="${pctProvas}% das provas realizadas">
-        <span class="prog-feito" style="width:${pctProvas}%"></span>
-      </div>
-      <div class="prog-leg">
-        <span class="td-par"><i class="dot-azul"></i>${feitas} realizadas</span>
-        <span class="td-par"><i class="dot-cinza"></i>${Math.max(totalProvas - feitas, 0)} a realizar</span>
-      </div>
-      ${proximaProva ? `<div class="prog-prox">Próxima: <b>${esc(proximaProva.cidade)}</b> · ${esc(dataBR(proximaProva.data))}</div>` : ''}
-    </div>
-  </section>` : ''}
+  <!-- Credenciadoras: o que CONTA como credenciadora, separado do resto -->
+  ${blocoContagem(cicloOk, feitas, totalProvas, pctProvas, proximaProva)}
 
   <!-- Banner: abaixo do Gráfico -->
   ${slotBanner('home3')}
@@ -6359,6 +6442,28 @@ function proprietariosConhecidos() {
    Google Agenda / calendário do celular (.ics), sem instalar nada.
    ===================================================================== */
 
+/* =====================================================================
+   O QUE É PROVA CREDENCIADORA
+
+   Regra do dono, dita duas vezes: FINAL e RANKING não são prova
+   credenciadora. Elas têm o seu próprio lugar (aba Final, aba Rankings) e
+   não podem somar no número de credenciadoras.
+
+   O filtro antigo era `(x.tipo || 'credenciadora') === 'credenciadora'`:
+   um registro SEM tipo caía dentro, e era por ali que final e etapa de
+   ranking apareciam na conta. Agora o tipo tem de estar escrito.
+   ===================================================================== */
+function ehCredenciadora(x) {
+  if (!x) return false;
+  const tipo = String(x.tipo || '').toLowerCase().trim();
+  const bruto = norm(String(x.subtipo || x.tipo_abccc || x.nome || ''));
+  /* nome/descrição que diz final ou ranking nunca conta, seja qual for o tipo */
+  if (bruto.includes('final') || bruto.includes('ranking')) return false;
+  /* tipo tem de ser credenciadora de verdade (aberta, mista, inéditos…) */
+  return tipo === 'credenciadora'
+    || tipo.includes('credenciadora');
+}
+
 function pgCredenciadoras(el, r) {
   const ciclo = r.params.ciclo || S.cicloAtivo;
   const busca = (r.params.q || '').trim();
@@ -6372,7 +6477,7 @@ function pgCredenciadoras(el, r) {
      Entram aqui apenas os registros cujo tipo é credenciadora. */
   const agenda = (S.calendario || [])
     .filter(x => !ciclo || String(x.ciclo) === String(ciclo))
-    .filter(x => (x.tipo || 'credenciadora') === 'credenciadora')
+    .filter(ehCredenciadora)
     .map(x => ({ ...x, fonte: 'calendario' }));
 
   const provas = (S.eventos || [])
@@ -6505,7 +6610,7 @@ function ligarBuscaCredenciadoras(ciclo, inicial) {
       .map(e => ({ id: e.id, cidade: e.cidade || e.local || '', uf: e.uf || '', data: e.dataInicio,
         dataBR: dataBR(e.dataInicio), nome: e.nome, eventoId: e.id, fonte: 'evento' }));
     const agenda = (S.calendario || []).filter(x => !ciclo || String(x.ciclo) === String(ciclo))
-      .filter(x => (x.tipo || 'credenciadora') === 'credenciadora')
+      .filter(ehCredenciadora)
       .map(x => ({ ...x, fonte: 'calendario' }));
     const vistos = new Set();
     const todos = [...provas, ...agenda]
@@ -6562,7 +6667,7 @@ function baixarAgendaICS(ciclo) {
     .map(e => ({ cidade: e.cidade || e.local || '', uf: e.uf || '', data: e.dataInicio,
       nome: e.nome, id: e.id }));
   const agenda = (S.calendario || []).filter(x => !ciclo || String(x.ciclo) === String(ciclo))
-    .filter(x => (x.tipo || 'credenciadora') === 'credenciadora')
+    .filter(ehCredenciadora)
     .filter(x => x.data)
     .map(x => ({ cidade: x.cidade || '', uf: '', data: x.data, nome: '', id: x.id }));
 
@@ -6877,6 +6982,59 @@ function mapaSVG(provas, ciclo) {
    (tipo 'freio'). Credenciadora, parafreio e final têm telas próprias e
    não podem aparecer no mapa do freio.
    ===================================================================== */
+/* =====================================================================
+   TODAS AS PROVAS DA TEMPORADA, POR TIPO
+
+   Fonte da contagem da home. Cada prova entra em UM tipo só, com o tipo
+   vindo do calendário oficial da ABCCC + as provas cadastradas no portal.
+   Final e ranking existem aqui para aparecer na lista de composição, mas
+   nunca contam como credenciadora.
+   ===================================================================== */
+function provasDaTemporada(ciclo) {
+  const hoje = hojeISO();
+  const itens = [];
+  const vistos = new Set();
+  const chave = (cidade, data) => norm(String(cidade || '')) + '|' +
+    String(data || '').slice(0, 10) + '|';
+  const temResultado = new Set((S.inscricoes || []).map(i => i.eventoId));
+
+  /* 1) o que está cadastrado no portal manda (tem resultado, inscrição) */
+  (S.eventos || []).forEach(e => {
+    if (!e.dataInicio) return;
+    if (String(e.ciclo || '') !== String(ciclo)) return;
+    const tipo = ['credenciadora', 'freio', 'parafreio', 'final', 'ranking'].includes(e.tipo)
+      ? e.tipo : 'credenciadora';
+    const cidade = e.cidade || e.local || '';
+    const k = chave(cidade, e.dataInicio) + tipo;
+    if (vistos.has(k)) return;
+    vistos.add(k);
+    itens.push({
+      cidade, data: String(e.dataInicio).slice(0, 10), tipo,
+      feita: String(e.dataInicio) <= hoje,
+      aberta: temResultado.has(e.id), eventoId: e.id, nome: e.nome || ''
+    });
+  });
+
+  /* 2) calendário oficial (cidade+data+tipo já normalizados na carga) */
+  (S.calendario || []).forEach(x => {
+    if (!x.data) return;
+    const c = x.ciclo || cicloDaData(x.data);
+    if (String(c) !== String(ciclo)) return;
+    const tipo = ['credenciadora', 'freio', 'parafreio', 'final', 'ranking'].includes(x.tipo)
+      ? x.tipo : 'credenciadora';
+    const k = chave(x.cidade, x.data) + tipo;
+    if (vistos.has(k)) return;
+    vistos.add(k);
+    itens.push({
+      cidade: x.cidade || '', data: String(x.data).slice(0, 10), tipo,
+      feita: String(x.data) <= hoje, aberta: false, eventoId: null,
+      nome: x.subtipo || x.tipo_abccc || ''
+    });
+  });
+
+  return itens.sort((a, b) => String(a.data).localeCompare(String(b.data)));
+}
+
 function provasDoFreio(ciclo) {
   const norm = s => String(s || '').toLowerCase().normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '').replace(/[^a-z ]/g, '').trim();
@@ -8042,8 +8200,8 @@ function modalCiclo(id) {
       c.status = $('#ciStatus').value;
       /* campos que a tela mostra e que podem faltar */
       if (!c.nome) c.nome = 'Ciclo ' + c.id;
-      if (!c.inicio) c.inicio = c.id + '-01-01';
-      if (!c.fim) c.fim = c.id + '-12-31';
+      if (!c.inicio) c.inicio = (typeof periodoDoCiclo === 'function' ? periodoDoCiclo(c.id).inicio : c.id + '-09-01');
+      if (!c.fim) c.fim = (typeof periodoDoCiclo === 'function' ? periodoDoCiclo(c.id).fim : c.id + '-08-31');
       if (!c.etapasPorGrupo) c.etapasPorGrupo = { A: ETAPAS_A, B: ETAPAS_B };
       if (!Array.isArray(c.regra.pontos)) c.regra.pontos = [12, 10, 8, 6];
       if (c.regra.metade == null) c.regra.metade = 12;
@@ -8051,7 +8209,9 @@ function modalCiclo(id) {
       if (c.regra.naoConcluinte == null) c.regra.naoConcluinte = 2;
     } else {
       S.ciclos.push({
-        id: idNovo, nome: 'Ciclo ' + idNovo, inicio: idNovo + '-01-01', fim: idNovo + '-12-31',
+        id: idNovo, nome: 'Ciclo ' + idNovo,
+        inicio: (typeof periodoDoCiclo === 'function' ? periodoDoCiclo(idNovo).inicio : idNovo + '-09-01'),
+        fim: (typeof periodoDoCiclo === 'function' ? periodoDoCiclo(idNovo).fim : idNovo + '-08-31'),
         status: $('#ciStatus').value, doc: $('#ciDoc').value.trim(), aprovadoPor: $('#ciAprov').value.trim(),
         etapasPorGrupo: { A: ETAPAS_A, B: ETAPAS_B },
         regra: {
@@ -11308,9 +11468,9 @@ function fichaGravar() {
 /* =============== 2. BANNERS — publicidade rotativa =============== */
 
 const BANNER_POSICOES = [
-  ['home1', 'Home — entre Ranking e Mapa', 'Só na página inicial'],
-  ['home2', 'Home — entre Mapa e Gráfico', 'Só na página inicial'],
-  ['home3', 'Home — abaixo do Gráfico', 'Só na página inicial'],
+  ['home1', 'Home 1 — entre Ranking e Mapa', 'Anúncio na página inicial (formato horizontal)'],
+  ['home2', 'Home 2 — entre Mapa e Gráfico', 'Anúncio na página inicial (formato horizontal)'],
+  ['home3', 'Home 3 — abaixo do Gráfico', 'Anúncio na página inicial (formato horizontal)'],
   ['topo', 'Faixa do topo', 'Acima do conteúdo, em todas as páginas'],
   ['listas', 'Entre listas', 'No meio das listas de ranking e competidores'],
   ['lateral', 'Lateral', 'Coluna direita em telas grandes'],
@@ -13270,25 +13430,52 @@ header.topo{
   backdrop-filter:none;
 }
 header.topo::after{content:none}
-/*o cabeçalho das páginas internas é o MESMO da home, 50% mais fino:
-  a barra tem 29px de altura e a logo 32px (metade dos 64 da home).*/
-.topo-in{
-  gap:9px;height:29px;
-  display:flex;align-items:center;
-  /* a logo é maior que a barra: o padding deixa ela respirar sem
-     empurrar o conteúdo */
-  padding:0;
+/* =====================================================================
+   CABEÇALHO DAS PÁGINAS INTERNAS = O DA HOME, 50% MENOR
+
+   Mesma fotografia, mesma logo, mesmo nome, mesmas barras ouro/azul e as
+   mesmas ações. O que muda é só a escala: a home tem 224px de foto e
+   64px de logo; aqui são 112px e 32px. Antes eu havia feito uma barra
+   lisa sem a foto — não era o que o dono pediu.
+   ===================================================================== */
+header.topo{
+  position:sticky;top:0;z-index:40;
+  min-height:112px;
+  display:flex;align-items:stretch;
+  background:var(--marinho);
+  overflow:hidden;
+  isolation:isolate;
+  padding-top:env(safe-area-inset-top);
 }
-header.topo{min-height:29px}
+header.topo .topo-foto{
+  position:absolute;inset:0;z-index:0;
+  background-size:cover;background-position:center 46%;
+}
+header.topo .topo-veu{
+  position:absolute;inset:0;z-index:1;pointer-events:none;
+  background:
+    linear-gradient(180deg,rgba(16,26,43,.62) 0%,rgba(16,26,43,.28) 46%,rgba(16,26,43,.66) 100%),
+    linear-gradient(90deg,rgba(16,26,43,.42) 0%,rgba(16,26,43,.06) 58%);
+}
+.topo-in{
+  position:relative;z-index:2;
+  display:flex;align-items:center;gap:9px;
+  width:100%;min-height:112px;
+  flex-wrap:wrap;align-content:center;
+}
 header.topo .marca{gap:7px}
 header.topo .marca .ferro-logo,
-header.topo .marca .ferro{height:25px;width:auto}
-header.topo .marca .cm-nome{font-size:10px;letter-spacing:.08em}
-header.topo .marca .cm-barras{height:2px;min-width:86px;max-width:120px}
+header.topo .marca .ferro{
+  height:32px;width:auto;border-radius:0;background:none;padding:0;box-shadow:none;
+  filter:drop-shadow(0 1px 5px rgba(0,0,0,.5));
+}
+header.topo .marca .cm-nome{font-size:10.5px;letter-spacing:.09em}
+header.topo .marca .cm-barras{height:2px;min-width:80px;max-width:112px}
 header.topo .marca .cm-barras i{height:2px}
-header.topo .cab-ic{width:30px;height:30px}
-header.topo .cab-ic svg{width:17px;height:17px}
-header.topo .btn-gaveta{width:30px;height:30px}
+header.topo .cab-acoes{gap:4px}
+header.topo .cab-ic{width:29px;height:29px}
+header.topo .cab-ic svg{width:16px;height:16px}
+header.topo .btn-gaveta{width:29px;height:29px}
 header.topo .btn-gaveta .trilha{width:15px;height:1.6px}
 .marca{
   display:flex;align-items:center;gap:10px;
@@ -14778,6 +14965,29 @@ const TEMA_EXTRA = `
 .cf-acao.fraco{color:#8a94a3;font-weight:600}
 /* ================= BANNERS NA HOME ================= */
 .banner-home{display:block;margin:14px 0}
+/* contagem da temporada */
+.ct-topo{display:flex;align-items:center;justify-content:space-between;gap:14px}
+.ct-rot-grande{font-size:10px;font-weight:800;text-transform:uppercase;letter-spacing:.14em;color:#8a6a2a}
+.ct-grande{display:flex;align-items:baseline;gap:7px;margin-top:3px}
+.ct-grande b{font-size:30px;font-weight:800;letter-spacing:-.03em;color:var(--marinho,#142a44);line-height:1}
+.ct-grande span{font-size:12px;color:#6b7280}
+.ct-anel{
+  flex:0 0 auto;width:62px;height:62px;border-radius:50%;
+  display:flex;align-items:center;justify-content:center;
+  background:conic-gradient(var(--ouro,#b8862b) calc(var(--pct)*1%),#e3e7ee 0);
+}
+.ct-anel span{
+  width:48px;height:48px;border-radius:50%;background:#fff;
+  display:flex;align-items:center;justify-content:center;
+  font-size:12.5px;font-weight:800;color:var(--marinho,#142a44);
+}
+.ct-linha{display:flex;align-items:baseline;gap:9px;padding:8px 0;border-bottom:1px solid var(--linha)}
+.ct-linha:last-of-type{border-bottom:0}
+.ct-rot{flex:1 1 auto;font-size:13px;font-weight:600;color:var(--marinho,#142a44);min-width:0}
+.ct-num{flex:0 0 auto;font-size:15px;font-weight:800;color:var(--marinho,#142a44);
+  font-variant-numeric:tabular-nums;min-width:26px;text-align:right}
+.ct-desc{flex:1 1 46%;font-size:11px;color:#8a94a3;text-align:right}
+@media(max-width:520px){.ct-desc{display:none}}
 .bn-destaque{
   position:relative;display:flex;flex-direction:column;gap:2px;
   padding:14px 44px 14px 16px;border-radius:13px;color:#fff;text-decoration:none;
