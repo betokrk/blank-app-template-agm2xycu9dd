@@ -3510,7 +3510,7 @@ function rodapeHTML() {
         <h4>Privacidade</h4>
         <p>Contato de anunciante protegido. Dados pessoais mínimos. Política de correção e exclusão na área do usuário.</p>
         <p class="mini">Ciclo ${esc(S.cicloAtivo)}${dataCarga() ? ' · dados de ' + dataCarga() : ''}</p>
-        <p class="mini fraco" title="Versão do site">versão 2026-11-29 16:24 · 2c99b22</p>
+        <p class="mini fraco" title="Versão do site">versão 2026-11-29 16:26 · 708f434</p>
       </div>
     </div>
   </div></footer>`;
@@ -7129,32 +7129,30 @@ function provasDaTemporada(ciclo) {
   const inscricoesPorEvento = new Set((S.inscricoes || []).map(i => i.eventoId));
 
   doPortal.forEach((p, i) => {
-    /* Mesmo evento da ABCCC pode ter MAIS DE UMA competição no mesmo dia e
-       cidade: em Esteio/26-11 há "Freio do Proprietário" e "Credenciadora
-       Aberta" no mesmo local. O cadastro da operação não escolhe a
-       competição — ele registra o EVENTO. Por isso o vínculo é por cidade +
-       data, e o TIPO e a DATA continuam sendo os oficiais. Exigir o mesmo
-       tipo deixava Bagé e Esteio sem link (a ficha foi lançada como
-       credenciadora e a etapa é do freio). */
-    let oficial = itens.find(it =>
-      it.tipo === p.tipo && norm(it.cidade) === norm(p.cidade)
-      && dias(it.data, p.data) <= JANELA_MESMA_PROVA);
-    if (!oficial) {
-      oficial = itens.find(it =>
-        norm(it.cidade) === norm(p.cidade)
-        && dias(it.data, p.data) <= JANELA_MESMA_PROVA
-        && !it.eventoId);
-    }
+    /* O MESMO EVENTO DA ABCCC TEM VÁRIAS COMPETIÇÕES NO MESMO DIA E LUGAR.
+       Em Esteio/26-11 há "Freio do Proprietário", "Credenciadora Aberta" e
+       "Credenciadora de Inéditos". O cadastro da operação registra o EVENTO,
+       não a competição — então o vínculo vale para TODAS as provas daquele
+       evento, cada uma no seu tipo, e não consome a vaga da outra.
 
-    if (oficial) {
-      /* O cadastro completa a prova oficial: guarda o vínculo do resultado.
-         A data e o tipo continuam os do calendário. */
-      if (!oficial.eventoId) {
-        oficial.eventoId = p.eventoId;
-        oficial.doPortal = true;
-        oficial.nome = p.nome || oficial.nome;
-      }
-      usados.add(i);
+       Erro que isso corrige: o vínculo ia para a "credenciadora" do mesmo
+       dia e a etapa do freio ficava sem link — Bagé, Lagoa Vermelha, Pato
+       Branco e Esteio apareciam no mapa como "sem resultado" e não abriam
+       na aba Provas. */
+    const candidatas = itens.filter(it =>
+      norm(it.cidade) === norm(p.cidade)
+      && dias(it.data, p.data) <= JANELA_MESMA_PROVA);
+
+    if (candidatas.length) {
+      /* liga o resultado a todas as competições daquele evento */
+      candidatas.forEach(it => {
+        if (!it.eventoId) {
+          it.eventoId = p.eventoId;
+          it.doPortal = true;
+        }
+        /* o nome do cadastro só embeleza quando o oficial não tem nome */
+        if (!it.nome && p.nome) it.nome = p.nome;
+      });
       return;
     }
 
@@ -7162,7 +7160,6 @@ function provasDaTemporada(ciclo) {
     const jaExiste = itens.some(it => it.tipo === p.tipo
       && norm(it.cidade) === norm(p.cidade) && it.eventoId === p.eventoId);
     if (!jaExiste) itens.push({ ...p });
-    usados.add(i);
   });
 
   /* ---- 3. se o calendário não veio, o cadastro é tudo o que temos ---- */
