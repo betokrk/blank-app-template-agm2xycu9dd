@@ -3573,7 +3573,7 @@ function rodapeHTML() {
         <h4>Privacidade</h4>
         <p>Contato de anunciante protegido. Dados pessoais mínimos. Política de correção e exclusão na área do usuário.</p>
         <p class="mini">Ciclo ${esc(S.cicloAtivo)}${dataCarga() ? ' · dados de ' + dataCarga() : ''}</p>
-        <p class="mini fraco" title="Versão do site">versão 2026-11-29 19:20 · 78eee21</p>
+        <p class="mini fraco" title="Versão do site">versão 2026-11-29 19:32 · e61cdc2</p>
       </div>
     </div>
   </div></footer>`;
@@ -11583,6 +11583,15 @@ function fichaConferir() {
   const gineteNome = (($('#fcGinete') || {}).value || '').trim();
   if (!cavaloNome) { alvo.innerHTML = `<div class="aviso aviso-erro">Informe o nome do cavalo.</div>`; return; }
   if (!gineteNome) { alvo.innerHTML = `<div class="aviso aviso-erro">Informe o nome do ginete.</div>`; return; }
+  /* nome com cara de lixo (hora, código, rótulo da tela) não passa */
+  const ruimC = fichaNomeSuspeito(cavaloNome), ruimG = fichaNomeSuspeito(gineteNome);
+  if (ruimC || ruimG) {
+    alvo.innerHTML = `<div class="aviso aviso-erro"><b>Confira o nome antes de gravar.</b><br>`
+      + (ruimC ? `Cavalo: "${esc(cavaloNome)}" — ${ruimC}.<br>` : '')
+      + (ruimG ? `Ginete: "${esc(gineteNome)}" — ${ruimG}.` : '')
+      + `<div class="mini mt-sm">Ícone de barra de status e código solto não são nome. Corrija o campo.</div></div>`;
+    return;
+  }
 
   /* lê as médias conferindo o teto de cada etapa */
   const cicloLido = ev ? ev.ciclo : dadosProva.ciclo;
@@ -12695,6 +12704,18 @@ function fichaRotulo(s) {
     .trim();
 }
 
+/* RÓTULO DE ETAPA — o numeral romano chega torto do OCR:
+     "Mangueira |"  → I      "Mangueira ||" → II
+     "Campo |"      → I      "Campo Il"     → II   (I + L minúsculo)
+   O "l" minúsculo é o "I" mal lido. Nenhum nome de etapa desta ficha tem
+   a letra L (Andadura, Figura, VSP/Esb, Mangueira, Campo, Bayard) — por
+   isso a troca de l por i é segura SÓ aqui. Antes, "Campo Il" virava
+   Campo I, repetia a etapa e a ficha ficava sem Campo II (7 de 8 médias,
+   média 10,045 em vez de 11,545). */
+function fichaRotuloEtapa(s) {
+  return fichaRotulo(s).replace(/l/g, 'i').replace(/\s+/g, ' ').trim();
+}
+
 /* nome vindo do OCR: tira os "|" soltos e o lixo de borda */
 function fichaNome(s) {
   let n = String(s || '')
@@ -12733,7 +12754,13 @@ function fichaValorDaLinha(linha) {
 function fichaEhMoldura(linha) {
   const t = fichaRotulo(linha);
   if (!t) return true;
-  /* hora e operadora: "18:11 TUBE", "18:11", "9:41 5G" */
+  /* hora e operadora: "18:11 TUBE", "18:11", "9:41 5G", "19:12 ST E".
+     O OCR junta o relógio com o nome da operadora e ainda sobra letra
+     solta ("ST E"), então o número de palavras não serve de filtro: se a
+     linha COMEÇA com hora, é a barra de status do celular. Antes,
+     "19:12 ST E" passava e virava o nome do cavalo. */
+  const cru = String(linha || '').trim();
+  if (/^\d{1,2}\s*[:h]\s*\d{2}\b/.test(cru)) return true;
   if (/^\d{1,2}\s*\d{2}\b/.test(t) && t.split(' ').length <= 3) return true;
   if (/notas do animal/.test(t)) return true;
   /* abas: qualquer combinação só dessas palavras */
@@ -12799,7 +12826,7 @@ function fichaDoTexto(texto) {
     /* ---------- 2. linha de média: rótulo da etapa + número no fim ---------- */
     const valor = fichaValorDaLinha(linha);
     if (valor != null) {
-      const rotulo = fichaRotulo(linha.replace(/[\d.,]+\s*$/, '').replace(/[:\-–—]+\s*$/, ''));
+      const rotulo = fichaRotuloEtapa(linha.replace(/[\d.,]+\s*$/, '').replace(/[:\-–—]+\s*$/, ''));
       const achado = FICHA_ROTULOS.find(x => x.re.test(rotulo));
       if (achado) { r.notas.push({ etapaId: achado.id, valor, origem: linha }); return; }
       if (/mangueira/.test(rotulo)) { mangueiras.push({ valor, origem: linha }); return; }
@@ -12887,6 +12914,40 @@ function fichaPendencias(f) {
   if (!f.ginete) falta.push('nome do ginete');
   if (!f.notas.length) falta.push('nenhuma média');
   return falta;
+}
+
+
+/* =====================================================================
+   NOME SUSPEITO — trava antes de gravar
+
+   "19:12 ST E" foi gravado como nome de cavalo porque o leitor só olhava
+   se a linha existia. Nome de animal não tem hora, não tem dois-pontos e
+   não é um punhado de letras soltas. Quando o nome não passa aqui, a linha
+   fica marcada e NÃO grava: é melhor você digitar do que o banco receber
+   lixo que depois aparece no ranking.
+   ===================================================================== */
+function fichaNomeSuspeito(nome) {
+  const n = String(nome || '').trim();
+  if (!n) return 'vazio';
+  /* número no meio ou no fim: "19:12 ST E", "1234", "TESTE 2" */
+  if (/\d{1,2}\s*[:h]\s*\d{2}/.test(n)) return 'tem hora';
+  if (/^\d+$/.test(n)) return 'só números';
+  /* uma letra só, ou todas as "palavras" com 1-2 letras: "ST E" */
+  const palavras = n.split(/\s+/).filter(Boolean);
+  if (palavras.length === 1 && n.length < 3) return 'curto demais';
+  if (palavras.length >= 2 && palavras.every(x => x.length <= 2)) return 'só letras soltas';
+  /* resto de rótulo: "Notas do Animal", "Categoria Média", "Box" */
+  if (/^(notas? do animal|categoria|media|detalhes|midia|historico|estatistica|box)$/.test(fichaRotulo(n))) {
+    return 'é rótulo da tela';
+  }
+  /* letras e números misturados sem sentido: "A1B2C3" */
+  if (/^[A-Z0-9]{1,4}$/.test(n) && /\d/.test(n)) return 'código solto';
+  return null;
+}
+
+/* nome quase certo: tem pelo menos uma palavra de 3+ letras */
+function fichaNomeMinimo(nome) {
+  return String(nome || '').split(/\s+/).some(x => x.replace(/[^A-Za-zÀ-ÿ]/g, '').length >= 3);
 }
 
 
@@ -13132,9 +13193,16 @@ async function fichasUpload() {
       const etapasGrupo = grupo === 'B' ? ETAPAS_B : ETAPAS_A;
       linha.faltando = etapasGrupo.filter(e => !linha.notas.some(n => n.etapaId === e.id));
 
+      /* NOME COM CARA DE LIXO NÃO GRAVA: "19:12 ST E" era barra de status
+         do celular lida como nome de cavalo e entrava no banco. */
+      linha.nomeRuim = fichaNomeSuspeito(linha.cavalo) || fichaNomeSuspeito(linha.ginete);
+
       if (!linha.cavalo || !linha.ginete) {
         linha.erro = 'Não achei ' + [!linha.cavalo ? 'o cavalo' : '', !linha.ginete ? 'o ginete' : '']
           .filter(Boolean).join(' e ') + ' nesta ficha.';
+      } else if (linha.nomeRuim) {
+        linha.erro = 'O nome lido não parece nome (' + linha.nomeRuim + '). '
+          + 'Corrija o campo em vermelho antes de gravar.';
       } else if (conflito) {
         /* GRUPO DIFERENTE DA LEVA: em vez de barrar, dá à linha a categoria
            equivalente do grupo da ficha. Leva mista (A e B juntos) é o caso
@@ -13164,7 +13232,7 @@ async function fichasUpload() {
           + linha.faltando.map(e => e.nome).join(', ') + '.';
       }
       const resolvido = !conflito || linha.catFinal !== cat;
-      linha.status = (linha.cavalo && linha.ginete && resolvido && linha.media != null)
+      linha.status = (linha.cavalo && linha.ginete && !linha.nomeRuim && resolvido && linha.media != null)
         ? (linha.faltando.length ? 'incompleta' : 'ok') : 'incompleta';
       if (linha.status === 'ok') linha.erro = null;
     } catch (e) {
@@ -13284,9 +13352,12 @@ function fichaLoteEditar(i, campo, valor) {
   const l = FICHAS_LOTE[i];
   if (!l) return;
   l[campo] = valor;
-  const ok = !!(l.cavalo.trim() && l.ginete.trim());
+  /* ao digitar, a suspeita do nome é refeita: se você corrigiu, libera */
+  l.nomeRuim = fichaNomeSuspeito(l.cavalo) || fichaNomeSuspeito(l.ginete);
+  const ok = !!(l.cavalo.trim() && l.ginete.trim() && !l.nomeRuim);
   l.status = ok ? (l.media != null ? 'ok' : 'incompleta') : 'incompleta';
-  l.erro = ok ? (l.media != null ? null : 'Nenhuma média foi lida nesta ficha.')
+  l.erro = l.nomeRuim ? 'O nome lido não parece nome (' + l.nomeRuim + '). Corrija o campo.'
+    : ok ? (l.media != null ? null : 'Nenhuma média foi lida nesta ficha.')
     : 'Informe o cavalo e o ginete.';
   /* atualiza só o estado visual, sem perder o foco do campo */
   const el = document.querySelectorAll('.lote-item')[i];
