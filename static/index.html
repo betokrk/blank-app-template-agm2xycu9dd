@@ -1200,11 +1200,22 @@ function juntarDados(base, guardado) {
      ABCCC ficou em `subtipo` (ou `tipo_abccc`). Recalcula na leitura, senão
      freio e parafreio continuariam contando como credenciadora no banco. */
   if (Array.isArray(base.calendario)) {
+    /* O banco gravado pela versão antiga tem APENAS tipo:'credenciadora' —
+       sem subtipo nem tipo_abccc, então não há o que recuperar de dentro do
+       próprio registro. A BASE_OFICIAL (embutida no app) tem o tipo real de
+       cada prova da ABCCC: cruzamos por CIDADE + DATA. */
+    const oficial = new Map();
+    (BASE_OFICIAL.calendario || []).forEach(c => {
+      const k = norm(String(c.cidade || '')) + '|' + String(c.data || '');
+      oficial.set(k, c.tipo || '');
+    });
     base.calendario = base.calendario.map(x => {
-      const origem = x.tipo_abccc || x.subtipo || '';
+      const daBase = oficial.get(norm(String(x.cidade || '')) + '|' + String(x.data || ''));
+      const origem = x.tipo_abccc || x.subtipo || daBase || '';
       if (!origem) return x;
       const correto = tipoCalendario(origem);
-      return correto === x.tipo ? x : { ...x, tipo: correto, subtipo: x.subtipo || origem, tipo_abccc: origem };
+      if (correto === x.tipo && x.tipo_abccc) return x;
+      return { ...x, tipo: correto, subtipo: x.subtipo || origem, tipo_abccc: origem };
     });
   }
 
@@ -3309,7 +3320,7 @@ function rodapeHTML() {
         <h4>Privacidade</h4>
         <p>Contato de anunciante protegido. Dados pessoais mínimos. Política de correção e exclusão na área do usuário.</p>
         <p class="mini">Ciclo ${esc(S.cicloAtivo)}${dataCarga() ? ' · dados de ' + dataCarga() : ''}</p>
-        <p class="mini fraco" title="Versão do site">versão 2026-11-29 10:02 · 6574e7e</p>
+        <p class="mini fraco" title="Versão do site">versão 2026-11-29 10:06 · 8d6c948</p>
       </div>
     </div>
   </div></footer>`;
