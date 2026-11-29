@@ -1776,10 +1776,29 @@ const Motor = (() => {
         if (r.media != null && (g.melhorMedia == null || r.media > g.melhorMedia)) g.melhorMedia = r.media;
       });
 
-    const TETO = 12; /* máximo de pontos por conjunto: 12 habilita ao ranking (Art. 15, §1º) */
+    /* ===============================================================
+       PONTUAÇÃO E HABILITAÇÃO — Art. 14 e Art. 15
+
+       Tabela 4 (Art. 14): cada etapa credenciadora dá 12 / 10 / 8 / 6 / 4
+       pontos conforme a colocação, e 2 pontos ao não concluinte. Esses
+       pontos ACUMULAM no ciclo.
+
+       Art. 15: "os animais que acumularem 12 pontos na mesma categoria em
+       uma ou mais credenciadoras" ficam aptos; §1º: "após o animal obter 12
+       pontos ele ficará habilitado no ranking".
+
+       O ERRO QUE ESTAVA AQUI: eu tratava 12 como TETO e "habilitado" como
+       "pontos >= 12". Como toda etapa dá no máximo 12, o conjunto ficava
+       habilitado logo na primeira prova concluída — e em Esteio TODOS
+       apareciam habilitados, que é o que o dono apontou. O certo é somar:
+       com 8 + 6 o conjunto tem 14 e está habilitado; com 8 só, tem 8 e
+       NÃO está.
+       =============================================================== */
+    const HABILITA = 12;               /* Art. 15, §1º */
+    const MAX_PONTOS = 12 * 20;        /* trava só contra dado corrompido */
     const linhas = Object.values(grupo).map(g => {
       const brutos = g.pontosBrutos || 0;
-      const pontos = Math.min(TETO, brutos);
+      const pontos = Math.min(MAX_PONTOS, brutos);
       /* O que vale é a MELHOR NOTA do cavalo no ciclo — não a média das médias.
          Art. 10, §2º: considera-se a maior média obtida pelo animal entre todas
          as credenciadoras das quais participou. */
@@ -1787,12 +1806,13 @@ const Motor = (() => {
         ...g,
         pontosBrutos: brutos,
         pontos,
-        teto: TETO,
+        teto: HABILITA,
         ginetesLista: Array.from(g.ginetes),
         provasCount: g.provas.length,
         melhorNota: g.melhorMedia,          /* a nota que desempata dentro do mesmo ponto */
         posicaoOficial: g.posicaoOficial,
-        habilitado: pontos >= TETO,
+        habilitado: pontos >= HABILITA,
+        faltaParaHabilitar: Math.max(0, HABILITA - pontos),
         finalista: g.provas.some(p => p.origem === 'final')
       };
     });
@@ -3510,7 +3530,7 @@ function rodapeHTML() {
         <h4>Privacidade</h4>
         <p>Contato de anunciante protegido. Dados pessoais mínimos. Política de correção e exclusão na área do usuário.</p>
         <p class="mini">Ciclo ${esc(S.cicloAtivo)}${dataCarga() ? ' · dados de ' + dataCarga() : ''}</p>
-        <p class="mini fraco" title="Versão do site">versão 2026-11-29 16:26 · 708f434</p>
+        <p class="mini fraco" title="Versão do site">versão 2026-11-29 16:28 · ee0bb4a</p>
       </div>
     </div>
   </div></footer>`;
@@ -4253,6 +4273,13 @@ function pgProvas(el, r) {
   if (fu) fu.onchange = trocar;
 }
 
+/* id estável para a prova que só existe no calendário: casa com a rota
+   #/prova/<id> sem precisar de cadastro no banco */
+function idDaProvaCalendario(p) {
+  const slug = norm(String(p.cidade || '')).replace(/\s+/g, '-');
+  return 'cal-' + slug + '-' + String(p.data || '').replace(/-/g, '');
+}
+
 /* provedor do nome do núcleo, quando a prova veio do portal */
 function nucleoDaProva(p) {
   if (!p.eventoId) return '';
@@ -4265,9 +4292,12 @@ function nucleoDaProva(p) {
 /* cartão de prova já realizada — abre o resultado quando existe */
 function cartaoFreio(p) {
   const nuc = nucleoDaProva(p);
-  const interno = p.aberta
-    ? `<a class="cf-acao" href="#/prova/${p.eventoId}">Ver resultado →</a>`
-    : `<span class="cf-acao fraco">${p.eventoId ? 'Sem resultado publicado' : 'Resultado no site da ABCCC'}</span>`;
+  /* TODA prova realizada abre. Antes, a que não tinha evento cadastrado
+     mostrava "Resultado no site da ABCCC" e não abria nada — foi o caso de
+     Esteio no print do dono. Quando não há evento, a tela é montada a partir
+     da própria prova do calendário. */
+  const alvo = p.eventoId || idDaProvaCalendario(p);
+  const interno = `<a class="cf-acao" href="#/prova/${esc(alvo)}">Ver resultado →</a>`;
   return `<div class="cartao-neg cf">
     <div class="cf-topo"><span class="cf-tipo">Freio do Proprietário</span>
       <span class="selo selo-ok">Realizada</span></div>
@@ -4298,7 +4328,33 @@ function cartaoFutura(p) {
 
 /* ---------------- TELA DA PROVA ---------------- */
 function pgProva(el, r) {
-  const e = eventoDe(r.sub);
+  let e = eventoDe(r.sub);
+
+  /* prova que só existe no calendário oficial (sem cadastro no portal):
+     monta a tela a partir dela. Sem isso o cartão de uma realizada do
+     calendário não abria — "Prova não encontrada". */
+  if (!e && String(r.sub).startsWith('cal-')) {
+    const alvo = String(r.sub);
+    const prova = (function () {
+      for (const ciclo of ['2027', '2026', '2025', '2024']) {
+        const achou = (typeof provasDaTemporada === 'function' ? provasDaTemporada(ciclo) : [])
+          .find(x => idDaProvaCalendario(x) === alvo);
+        if (achou) return achou;
+      }
+      return null;
+    })();
+    if (prova) {
+      e = {
+        id: alvo, nome: 'Freio do Proprietário — ' + prova.cidade,
+        cidade: prova.cidade, uf: prova.uf || '',
+        dataInicio: prova.data, dataFim: prova.data,
+        tipo: 'freio', ciclo: String(cicloDaData(prova.data)),
+        selo: 'conferido', documento: 'Calendário oficial ABCCC',
+        versao: 1, publicacao: prova.data, nucleoId: null,
+        _doCalendario: true
+      };
+    }
+  }
   if (!e) { el.innerHTML = vazio('Prova não encontrada.'); return; }
   const nuc = S.nucleos.find(n => n.id === e.nucleoId) || {};
   const aba = r.params.aba || 'resultados';
