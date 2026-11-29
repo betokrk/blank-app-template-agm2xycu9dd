@@ -332,6 +332,54 @@ def visita():
 # --------------------------------------------------------------------- login
 
 
+@app.get("/api/primeiro-acesso")
+def primeiro_acesso_estado():
+    """Diz se o portal ainda não tem administrador.
+
+    Sem esta rota, o portal publicado ficava sem NENHUM usuário e toda
+    gravação ia só para o navegador de quem transcrevia — a ficha era lida,
+    dizia "gravada", e não entrava na base nem no ranking.
+    """
+    r = consultar("select count(*) as n from usuario", (), um=True)
+    return jsonify(necessario=(not r or not r["n"]))
+
+
+@app.post("/api/primeiro-acesso")
+def primeiro_acesso_criar():
+    """Cria o PRIMEIRO administrador, uma única vez, com o portal vazio.
+
+    Só funciona enquanto não existe nenhum usuário: depois disso, quem cria
+    usuário é o painel, com sessão. A senha é escolhida aqui e guardada em
+    hash (pbkdf2), nunca em texto.
+    """
+    d = request.get_json(silent=True) or {}
+    nome = (d.get("nome") or "").strip()
+    email = (d.get("email") or "").strip().lower()
+    senha = d.get("senha") or ""
+    if len(nome) < 3:
+        return jsonify(erro="Informe o nome."), 400
+    if "@" not in email or len(email) < 6:
+        return jsonify(erro="E-mail inválido."), 400
+    if len(senha) < 6:
+        return jsonify(erro="A senha precisa de pelo menos 6 caracteres."), 400
+    if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]{2,}", email):
+        return jsonify(erro="E-mail inválido."), 400
+
+    con = db()
+    import psycopg2.extras
+    with con.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+        cur.execute("select count(*) as n from usuario")
+        if cur.fetchone()["n"]:
+            return jsonify(erro="Este portal já tem usuário. Entre com a sua conta."), 409
+        cur.execute("""
+            insert into usuario (nome, email, senha_hash, papel)
+            values (%s,%s,%s,'superadmin') returning id""",
+            (nome, email, hash_senha(senha)))
+        uid = cur.fetchone()["id"]
+    con.commit()
+    return jsonify(ok=True, id=uid, email=email)
+
+
 @app.post("/api/entrar")
 def entrar():
     d = request.get_json(silent=True) or {}
