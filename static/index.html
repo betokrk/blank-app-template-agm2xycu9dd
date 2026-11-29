@@ -3267,7 +3267,7 @@ function rodapeHTML() {
         <h4>Privacidade</h4>
         <p>Contato de anunciante protegido. Dados pessoais mínimos. Política de correção e exclusão na área do usuário.</p>
         <p class="mini">Ciclo ${esc(S.cicloAtivo)}${dataCarga() ? ' · dados de ' + dataCarga() : ''}</p>
-        <p class="mini fraco" title="Versão do site">versão 2026-11-28 23:17 · 3b64c60</p>
+        <p class="mini fraco" title="Versão do site">versão 2026-11-28 23:36 · 8f469a1</p>
       </div>
     </div>
   </div></footer>`;
@@ -3588,6 +3588,9 @@ function pgInicio(el, r) {
   if (typeof ligarGaveta === 'function') ligarGaveta('btnGavetaCab');
   /* o mapa tambem vive aqui agora: liga pinos e zoom */
   if (typeof ligarMapa === 'function') ligarMapa();
+  /* depois que o mapa está no DOM, mede as etiquetas de verdade e separa as
+     que se encostaram — a estimativa de largura não basta */
+  if (typeof ajustarRotulosNoMapa === 'function') ajustarRotulosNoMapa();
 
   const bc = $('#btnCiclo');
   const lc = $('#listaCiclos');
@@ -6542,17 +6545,23 @@ const GEO_BOX = (() => {
   const k = Math.cos(latMed * Math.PI / 180);   /* fator de longitude */
   const larg = (lon1 - lon0) * k;
   const alt = (lat1 - lat0);
-  const W = 520;
-  const H = Math.round(W * alt / larg);         /* altura pela proporção real */
-  return { lon0, lon1, lat0, lat1, k, w: W, h: H };
+  const W = 660;
+  const H0 = Math.round(W * alt / larg);        /* altura pela proporção real */
+  /* MARGEM AO REDOR DO CONTORNO. Com o viewBox colado na divisa dos estados
+     não havia onde escrever o nome de quem fica na beirada (Herval, Santa
+     Vitória do Palmar): o rótulo caía fora e voltava para cima de outro.
+     A margem existe só para o texto respirar — o contorno não muda. */
+  const PAD = 44;
+  return { lon0, lon1, lat0, lat1, k, w: W + PAD * 2, h: H0 + PAD * 2, pad: PAD, w0: W, h0: H0 };
 })();
 
 function geoCx() { return GEO_BOX; }
 
 function geoProj(lat, lon) {
   const c = GEO_BOX;
-  const x = (lon - c.lon0) * c.k / ((c.lon1 - c.lon0) * c.k) * c.w;
-  const y = (c.lat1 - lat) / (c.lat1 - c.lat0) * c.h;
+  /* projeta dentro da área útil (w0 x h0) e desloca pela margem */
+  const x = (lon - c.lon0) * c.k / ((c.lon1 - c.lon0) * c.k) * c.w0 + (c.pad || 0);
+  const y = (c.lat1 - lat) / (c.lat1 - c.lat0) * c.h0 + (c.pad || 0);
   return [Math.round(x * 10) / 10, Math.round(y * 10) / 10];
 }
 
@@ -6667,11 +6676,47 @@ const PASSO_LEQUE = 19;     /* distância entre pinos vizinhos, em unidades */
 /* Largura aproximada de um texto do mapa, no sistema do viewBox. A fonte é
    9.5px extra-bold; 5.5px por caractere é o que mede de verdade (4.6 era
    otimista e cortava "Jaguarão" e "Balsa Nova" na borda). */
-function largTextoMapa(s) { return String(s || '').length * 8.7; }
+/* LARGURA EXATA do texto do rótulo, medida no canvas com a MESMA fonte do
+   CSS (.pino-rot: Titillium/sans, 21px, peso 800). Estimar por caractere
+   errava por até 25% em nome comprido ("Cachoeira Do Sul · 04/02"), e o
+   cálculo de posição aceitava etiquetas que depois se encostavam na tela. */
+let _ctxMedida = null;
+function largTextoMapa(s) {
+  const txt = String(s || '');
+  try {
+    if (!_ctxMedida) {
+      _ctxMedida = document.createElement('canvas').getContext('2d');
+    }
+    const fam = (getComputedStyle(document.body).getPropertyValue('--sans') || '').trim()
+      || 'system-ui, sans-serif';
+    _ctxMedida.font = '800 18px ' + fam;
+    const w = _ctxMedida.measureText(txt).width;
+    if (w > 0) return w;
+  } catch (e) { /* sem canvas: cai na estimativa */ }
+  return txt.length * 9.4;
+}
 
 function posicoesDosNomes(provas) {
   const largTexto = largTextoMapa;
-  const ALT = 33;                        /* duas linhas (15px + 11px) medem ~33 */
+  /* datas por cidade, do mesmo jeito que o rótulo vai escrever — a medida
+     da etiqueta precisa incluir a data, senão o texto real passa do espaço
+     reservado. */
+  const cidadeDatas = new Map();
+  provas.forEach(p => {
+    const k = norm(String(p.cidade || ''));
+    const d = String(p.data).slice(8, 10) + '/' + String(p.data).slice(5, 7);
+    if (!cidadeDatas.has(k)) cidadeDatas.set(k, []);
+    const arr = cidadeDatas.get(k);
+    if (!arr.includes(d)) arr.push(d);
+  });
+  /* cidade com 2+ provas: mostra a primeira data e "+n". O rótulo completo
+     ("17/12 · 26/03") dobrava a largura da etiqueta e, com 29 cidades num
+     mapa estreito, era o que forçava nomes a se encostarem. As datas todas
+     ficam no title do pino e na lista abaixo do mapa. */
+  cidadeDatas.forEach((v, k) => {
+    cidadeDatas.set(k, v.length > 1 ? v[0] + ' +' + (v.length - 1) : v[0]);
+  });
+  const ALT = 23;                        /* UMA linha: nome e data juntos */
   const CX = GEO_BOX.w, CY = GEO_BOX.h;
 
   /* uma entrada por CIDADE: cidade com duas provas não pode gerar dois nomes */
@@ -6692,8 +6737,18 @@ function posicoesDosNomes(provas) {
   postos.sort((a, b) => (a.y - b.y) || (a.x - b.x));
 
   const ocupados = postos.map(o => ({ x: o.x - 9, y: o.y - 9, w: 18, h: 18 }));
-  const bate = r => ocupados.some(o =>
-    r.x < o.x + o.w && o.x < r.x + r.w && r.y < o.y + o.h && o.y < r.y + r.h);
+  /* FOLGA obrigatória entre dois nomes. Testar só sobreposição aceitava
+     caixas que se encostavam: "Cachoeira Do Sul" e "Bagé" ficavam a 0px uma
+     da outra e liam como um bloco só ("Canoas Imbé"). Com 5 unidades de
+     margem (≈3px na tela) os nomes respiram. */
+  /* 11 unidades ≈ 6px na tela (o mapa é exibido com escala ~0.59). Em 5
+     a folga sumia na conversão para pixels e dois nomes ficavam colados. */
+  const MARGEM = 12;
+  const bate = r => {
+    const R = { x: r.x - MARGEM, y: r.y - MARGEM, w: r.w + MARGEM * 2, h: r.h + MARGEM * 2 };
+    return ocupados.some(o =>
+      R.x < o.x + o.w && o.x < R.x + R.w && R.y < o.y + o.h && o.y < R.y + R.h);
+  };
   const cabeNoMapa = r => r.x >= 1 && r.x + r.w <= CX - 1 && r.y >= 1 && r.y + r.h <= CY - 1;
 
   /* candidatos, do melhor para o pior: ao lado do pino, depois acima e
@@ -6701,23 +6756,28 @@ function posicoesDosNomes(provas) {
   /* Grade de candidatos ao redor do pino: ao lado, acima e abaixo, cada vez
      mais longe. Gerar em vez de listar dá cobertura fina o bastante para 31
      cidades num mapa estreito sem dois nomes se encostarem. */
+  /* Grade fina de candidatos ao redor do pino. Os passos curtos (5 e 7)
+     existem para o algoritmo achar as folgas de 5 unidades exigidas entre
+     nomes: com passo grande ele desiste e aceita duas etiquetas encostadas. */
   const CAND = [];
-  for (const d of [10, 26, 44, 62, 80, 100, 120]) {            /* distância horizontal */
-    for (const dy of [-6, 14, -20, 22, -34, 36, -48, 50, -62, 64, -78, 80]) {
+  for (const d of [10, 15, 20, 26, 32, 38, 44, 52, 60, 70, 80, 92, 105, 120]) {
+    for (let dy = -84; dy <= 96; dy += 7) {
       CAND.push([d, dy, 'start']);
       CAND.push([-d, dy, 'end']);
     }
   }
-  for (const dy of [-6, 14, -20, 22, -34, 36, -48, 50, -62, 64, -78, 80, -94, 96]) {
-    CAND.push([0, dy, 'middle']);                    /* centralizado */
-  }
+  for (let dy = -90; dy <= 100; dy += 7) CAND.push([0, dy, 'middle']);
 
   const pos = new Map();
   postos.forEach(({ p, x, y }) => {
-    const w = largTexto(p.cidade);
+    /* a etiqueta é uma linha só: mede nome + data juntos */
+    const dstr = cidadeDatas.get(norm(String(p.cidade || ''))) || '';
+    const w = largTexto(p.cidade + ' · ' + dstr);
     let escolha = null;
     for (const [dx, dy, anc] of CAND) {
       const tx = x + dx;
+      /* caixa REAL do desenho: baseline fica em dy+16 e o topo dos glifos
+         em dy+1, então a altura efetiva é ~25. Reservar ALT já cobre isso. */
       const r = anc === 'start' ? { x: tx, y: y + dy, w, h: ALT }
         : anc === 'end' ? { x: tx - w, y: y + dy, w, h: ALT }
           : { x: tx - w / 2, y: y + dy, w, h: ALT };
@@ -6761,16 +6821,22 @@ function posicoesDosNomes(provas) {
     ocupados.push(escolha.r);
     /* linha-guia: quando o texto está longe do pino, liga os dois */
     const longe = Math.abs(escolha.dy) > 8 || Math.abs(escolha.dx) > 12;
-    pos.set(norm(String(p.cidade || '')), { ...escolha, longe });
+    pos.set(norm(String(p.cidade || '')), { ...escolha, longe, wTxt: w });
   });
   return pos;
 }
 
 function pinosDeslocados(provas) {
-  /* NOME EM TODA CIDADE COM PROVA — foi o pedido do dono. O desvio de lado
-     (ladosDosNomes) é o que impede o emaranhado. */
+  /* UM PINO POR CIDADE, NA COORDENADA EXATA.
+     Antes a cidade com duas provas abria um "leque" de pinos deslocados
+     ±9,5 à esquerda/direita: as bolinhas saíam de cima da cidade e
+     apareciam soltas no mapa (foi o que ele viu: "algumas bolinhas não
+     estão corretos"). Agora o pino fica no ponto certo e as datas vão
+     todas no rótulo — "17/12 · 26/03". */
   const pos = posicoesDosNomes(provas);
-  /* agrupa por cidade normalizada, preservando a ordem cronológica */
+  const cx = geoCx();
+
+  /* agrupa por cidade, preservando a ordem cronológica dentro do grupo */
   const grupos = new Map();
   provas.forEach(p => {
     const k = norm(String(p.cidade || ''));
@@ -6781,28 +6847,38 @@ function pinosDeslocados(provas) {
   const saida = [];
   const rotulos = [];
   grupos.forEach((lista, chave) => {
-    const n = lista.length;
-    /* datas da cidade, sem repetir: "18/02 · 26/03" numa linha só */
-    const datas = [...new Set(lista.map(p =>
-      String(p.data).slice(8, 10) + '/' + String(p.data).slice(5, 7)))].join(' · ');
-    /* o nome fica no pino do MEIO do leque, para não puxar o texto para
-       um lado só quando a cidade tem duas provas */
-    const iRot = Math.floor((n - 1) / 2);
-    lista.forEach((p, i) => {
-      /* posição no leque: -1, 0, +1 ... multiplicada pelo passo */
-      const off = n === 1 ? 0 : (i - (n - 1) / 2) * PASSO_LEQUE;
-      /* pos.get devolve undefined para cidade fora do recorte (Brasília/DF,
-         Santa Rita/SP): essas NÃO ganham rótulo no mapa — elas aparecem na
-         lista "Fora do mapa do Sul" abaixo. Sem esta checagem o nome era
-         desenhado fora do desenho, sobre a legenda. */
-      const pv = pos.get(chave);
-      const rot = (i === iRot && pv) ? { cidade: p.cidade, data: datas, pos: pv } : null;
-      const r = pinoProva(p, i, n, off, rot, pos.get(chave));
-      if (r && r.pino) {
-        saida.push(r.pino);
-        if (r.lab) rotulos.push(r.lab);
+    const p0 = lista[0];
+    const g = GEO_CIDADES[p0.cidade];
+    if (!g) return;                        /* sem coordenada: não inventa lugar */
+    const [x, y] = geoProj(g.lat, g.lon);
+    /* cidade fora do recorte do desenho (Brasília/DF, Santa Rita/SP) não
+       pode virar bolinha solta: ela é listada abaixo do mapa. */
+    if (x < 0 || x > cx.w || y < 0 || y > cx.h) return;
+
+    /* o pino principal: se alguma prova da cidade já tem resultado, ele
+       abre esse resultado; senão abre a próxima prova */
+    const comResultado = lista.find(p => p.aberta);
+    const proxima = lista.filter(p => !p.feita).sort((a, b) => a.data.localeCompare(b.data))[0];
+    const principal = comResultado || proxima || p0;
+
+    const dd0 = [...new Set(lista.map(p =>
+      String(p.data).slice(8, 10) + '/' + String(p.data).slice(5, 7)))];
+    const datas = dd0.length > 1 ? dd0[0] + ' +' + (dd0.length - 1) : dd0[0];
+    const pv = pos.get(chave);
+    /* n=1 e off=0: sem leque, sem linha de ligação, pino na cidade */
+    const r = pinoProva(principal, 0, 1, 0,
+      pv ? { cidade: principal.cidade, data: datas, pos: pv } : null, pv);
+    if (r && r.pino) {
+      /* quantas provas a cidade tem: vai no título, para o toque explicar */
+      if (lista.length > 1) {
+        const todas = [...new Set(lista.map(p =>
+          String(p.data).slice(8, 10) + '/' + String(p.data).slice(5, 7)))];
+        r.pino = r.pino.replace('</title>',
+          ` · ${lista.length} provas nesta cidade: ${todas.join(' e ')}</title>`);
       }
-    });
+      saida.push(r.pino);
+      if (r.lab) rotulos.push(r.lab);
+    }
   });
 
   return { pinos: saida.join(''), rotulos: rotulos.join('') };
@@ -6845,10 +6921,11 @@ function pinoProva(p, i, nCidade, off, comRotulo, lado) {
      próprio <g class="pino-lab">, o CSS apagava o translate e TODOS os nomes
      empilhavam no canto superior esquerdo do mapa. O translate fica no <g>
      de fora; o scale, no de dentro. */
-  const lab = comRotulo ? `<g transform="translate(${x0},${y})"><g class="pino-lab">
-        ${posi.longe ? `<line class="pino-guia" x1="0" y1="0" x2="${ax}" y2="${posi.dy + 3}" />` : ''}
-        <text class="pino-rot" x="${ax}" y="${ay}" text-anchor="${anc}">${esc(comRotulo.cidade)}</text>
-        <text class="pino-data" x="${ax}" y="${ayD}" text-anchor="${anc}">${esc(comRotulo.data || dd)}</text>
+  /* nome e data no MESMO <text>, com a data num <tspan>: o tspan continua a
+     linha sozinho, então não há posição calculada à mão para errar. */
+  const lab = comRotulo ? `<g data-bx="${x0}" data-by="${y}" transform="translate(${x0},${y})"><g class="pino-lab">
+        ${posi.longe ? `<line class="pino-guia" x1="0" y1="0" x2="${ax}" y2="${posi.dy + 9}" />` : ''}
+        <text class="pino-rot" x="${ax}" y="${posi.dy + 14}" text-anchor="${anc}">${esc(comRotulo.cidade)}<tspan class="pino-data"> · ${esc(comRotulo.data || dd)}</tspan></text>
       </g></g>` : '';
   const gPino = `<g class="${classe}${varias ? ' pino-aglomerado' : ''}" transform="translate(${x},${y})"
         tabindex="${p.aberta ? '0' : '-1'}"
@@ -6862,6 +6939,112 @@ function pinoProva(p, i, nCidade, off, comRotulo, lado) {
       ${dentro}
     </g>`;
   return { pino: gPino, lab };
+}
+
+/* ---------------- AJUSTE FINO COM MEDIÇÃO REAL ----------------
+   O cálculo em posicoesDosNomes() usa uma estimativa de largura. Depois que
+   o SVG está no DOM existe a medida exata (getBBox) — a única que vale.
+   Aqui cada etiqueta é medida e, se encostar em outra, desliza até achar
+   espaço. Roda uma vez por render, só em quem está apertado. */
+let _fontesProntas = false;
+function ajustarRotulosNoMapa() {
+  const svg = document.querySelector('.mapa-svg');
+  if (!svg) return;
+  /* A fonte do portal entra por @font-face em base64 e o navegador pode
+     trocar a métrica DEPOIS do primeiro desenho. Medir com a fonte de
+     reserva dava caixas menores do que o texto real — e as etiquetas se
+     encostavam na tela mesmo com o cálculo dizendo que estavam livres.
+     Aqui: ajusta agora e agenda um segundo passe para quando as fontes
+     estiverem prontas. */
+  if (!_fontesProntas && document.fonts && document.fonts.ready) {
+    document.fonts.ready.then(() => {
+      _fontesProntas = true;               /* a partir daqui nunca mais agenda */
+      ajustarRotulosNoMapa();
+    });
+  }
+  /* o <g> que carrega a posição é o PAI do .pino-lab (o .pino-lab de dentro
+     é o que leva o scale do zoom). Buscar pelo pai é à prova de aninhamento. */
+  const labs = [...svg.querySelectorAll('.pino-lab')].map(x => x.parentElement)
+    .filter(g => g && g.tagName.toLowerCase() === 'g' && g.dataset.bx != null);
+  if (!labs.length) return;
+  const vb = svg.viewBox.baseVal;
+
+  /* caixas em unidades do viewBox */
+  /* volta à posição-base antes de medir: a função pode rodar mais de uma vez
+     (na montagem e de novo quando a fonte termina de carregar) e não pode
+     acumular deslocamento */
+  labs.forEach(g => {
+    if (g.dataset.bx != null) {
+      g.setAttribute('transform', `translate(${g.dataset.bx},${g.dataset.by})`);
+    }
+    const guia = g.querySelector('.pino-guia');
+    if (guia) guia.remove();
+  });
+
+  const caixas = labs.map(g => {
+    const txt = g.querySelector('text');
+    const b = txt.getBBox();
+    const bx = parseFloat(g.dataset.bx), by = parseFloat(g.dataset.by);
+    return { g, txt, tx: bx, ty: by,
+      x: bx + b.x, y: by + b.y, w: b.width, h: b.height };
+  });
+
+  const FOLGA = 12;                        /* ~6px na tela */
+  const encosta = (a, b) =>
+    a.x < b.x + b.w + FOLGA && b.x < a.x + a.w + FOLGA &&
+    a.y < b.y + b.h + FOLGA && b.y < a.y + a.h + FOLGA;
+
+  /* deslocamentos candidatos em volta da posição original, do mais perto
+     ao mais longe: descer, subir, ir para os lados, e diagonais */
+  const DESLOC = [];
+  for (const d of [10, 18, 26, 36, 48, 62, 78, 96, 118, 142]) {
+    DESLOC.push([0, d]); DESLOC.push([0, -d]);
+    DESLOC.push([d, 0]); DESLOC.push([-d, 0]);
+    DESLOC.push([d, d]); DESLOC.push([-d, d]);
+    DESLOC.push([d, -d]); DESLOC.push([-d, -d]);
+    DESLOC.push([0, d * 0.55]); DESLOC.push([0, -d * 0.55]);
+  }
+  const dentro = c => c.x > 2 && c.x + c.w < vb.width - 2 &&
+    c.y > 2 && c.y + c.h < vb.height - 2;
+
+  const fixas = [];
+  const moveu = [];
+  caixas.forEach(c => {
+    let escolhida = null;
+    if (dentro(c) && !fixas.some(f => encosta(c, f))) {
+      escolhida = { dx: 0, dy: 0, cx: c };
+    } else {
+      for (const [dx, dy] of DESLOC) {
+        const cand = { x: c.x + dx, y: c.y + dy, w: c.w, h: c.h };
+        if (!dentro(cand)) continue;
+        if (fixas.some(f => encosta(cand, f))) continue;
+        escolhida = { dx, dy, cx: cand };
+        break;
+      }
+    }
+    if (!escolhida) { escolhida = { dx: 0, dy: 0, cx: c }; }   /* nada livre */
+    fixas.push(escolhida.cx);
+    if (escolhida.dx || escolhida.dy) moveu.push({ c, ...escolhida });
+  });
+
+  /* aplica o deslocamento no <g> externo e desenha a linha-guia quando o
+     texto se afastou do pino */
+  moveu.forEach(({ c, dx, dy }) => {
+    c.g.setAttribute('transform',
+      `translate(${(c.tx + dx).toFixed(1)},${(c.ty + dy).toFixed(1)})`);
+    const jaTem = c.g.querySelector('.pino-guia');
+    const longe = Math.abs(dx) > 12 || Math.abs(dy) > 12;
+    if (longe && !jaTem) {
+      const anc = c.txt.getAttribute('text-anchor');
+      const x = parseFloat(c.txt.getAttribute('x'));
+      const y = parseFloat(c.txt.getAttribute('y'));
+      const g = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+      g.setAttribute('class', 'pino-guia');
+      g.setAttribute('x1', '0'); g.setAttribute('y1', '0');
+      g.setAttribute('x2', String(-dx + x)); g.setAttribute('y2', String(-dy + y));
+      c.g.querySelector('.pino-lab').insertBefore(g, c.txt);
+    }
+  });
 }
 
 /* ---------------- tela: mapa + legenda + lista lateral ---------------- */
@@ -13386,7 +13569,7 @@ table.tabela tbody tr:nth-child(1) td:first-child{font-weight:800;color:var(--az
 .pino.futura .pino-halo{fill:rgba(127,141,166,.08)}
 /* rótulo do pino: cidade e dia, legível sem poluir */
 .pino-rot{
-  font-family:var(--sans);font-size:15px;font-weight:800;fill:#131c27;
+  font-family:var(--sans);font-size:18px;font-weight:800;fill:#131c27;
   paint-order:stroke;stroke:#fff;stroke-width:3.6px;
   stroke-linejoin:round;letter-spacing:-.03em;
 }
@@ -13436,7 +13619,7 @@ table.tabela tbody tr:nth-child(1) td:first-child{font-weight:800;color:var(--az
   fill:none;pointer-events:none;
 }
 .pino-data{
-  font-family:var(--sans);font-size:11px;font-weight:700;fill:#77808f;
+  font-family:var(--sans);font-size:13.5px;font-weight:700;fill:#77808f;
   paint-order:stroke;stroke:#fff;stroke-width:3px;
   stroke-linejoin:round;font-variant-numeric:tabular-nums;
 }
@@ -13621,10 +13804,10 @@ body.gaveta-aberta .btn-gaveta .trilha:nth-child(3){transform:translateY(-5.9px)
 /* Sem max-height: limitar a ALTURA de um svg com preserveAspectRatio
    estica o desenho (foi o que aconteceu). Para caber menos, limitamos a
    LARGURA — a altura vem da proporção real da malha. */
-.mapa-svg{max-width:344px;margin:0 auto}
-@media (min-width:700px){ .mapa-svg{max-width:430px} }
-@media (min-width:820px){ .mapa-svg{max-width:470px} }
-@media (max-width:380px){ .mapa-svg{max-width:255px} }
+.mapa-svg{max-width:360px;margin:0 auto}
+@media (min-width:700px){ .mapa-svg{max-width:470px} }
+@media (min-width:820px){ .mapa-svg{max-width:560px} }
+@media (max-width:380px){ .mapa-svg{max-width:322px} }
 @media (max-width:640px){
   .mapa-area{padding:0}
   .mapa-titulo{padding:10px 11px 8px}
