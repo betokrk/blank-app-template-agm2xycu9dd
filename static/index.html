@@ -495,7 +495,19 @@ async function api(rota, opcoes = {}) {
   if (API.token) cab['Authorization'] = 'Bearer ' + API.token;
   const r = await fetch(API.base + rota, { ...opcoes, headers: cab });
   const tipo = r.headers.get('content-type') || '';
-  const corpo = tipo.includes('json') ? await r.json() : await r.text();
+  /* BLINDAGEM: o hospedeiro devolve o index.html com status 200 para
+     qualquer caminho que não exista (inclusive /api/… quando o serviço
+     está no ar com a versão antiga, sem a rota). Antes isso era devolvido
+     como dados e o app ficava com a base vazia — sem erro nenhum na tela,
+     parecia que os cadastros tinham desaparecido. Agora é erro explícito. */
+  if (!tipo.includes('json')) {
+    const amostra = (await r.text()).slice(0, 40).replace(/\s+/g, ' ');
+    const e = new Error('O servidor devolveu uma página em vez dos dados (' + r.status + ').');
+    e.status = r.status;
+    e.html = !!amostra && amostra.charAt(0) === '<';
+    throw e;
+  }
+  const corpo = await r.json();
   if (!r.ok) {
     const msg = (corpo && corpo.erro) ? corpo.erro : ('Falha ' + r.status);
     const e = new Error(msg);
@@ -3472,7 +3484,7 @@ function rodapeHTML() {
         <h4>Privacidade</h4>
         <p>Contato de anunciante protegido. Dados pessoais mínimos. Política de correção e exclusão na área do usuário.</p>
         <p class="mini">Ciclo ${esc(S.cicloAtivo)}${dataCarga() ? ' · dados de ' + dataCarga() : ''}</p>
-        <p class="mini fraco" title="Versão do site">versão 2026-11-29 15:18 · 3797ebc</p>
+        <p class="mini fraco" title="Versão do site">versão 2026-11-29 15:36 · 566bef6</p>
       </div>
     </div>
   </div></footer>`;
@@ -6504,7 +6516,10 @@ function pgCredenciadoras(el, r) {
   const vistos = new Set();
   const todos = [...provas, ...agenda]
     .filter(x => {
-      const chave = norm((x.cidade || '') + '|' + (x.data || ''));
+      /* mesma cidade e mesma data = uma linha só. O registro do PORTAL tem
+         prioridade porque é ele que traz o link do resultado — por isso ele
+         é unido antes na lista. */
+      const chave = norm((x.cidade || '') + '|' + String(x.data || '').slice(0, 10));
       if (vistos.has(chave)) return false;
       vistos.add(chave);
       return true;
@@ -6577,20 +6592,25 @@ function corpoCredenciadoras(d) {
     </div>`;
   };
 
+  /* ORDEM PEDIDA PELO DONO: as REALIZADAS vêm primeiro; depois a próxima e
+     o calendário do que falta. Uma credenciadora cadastrada no portal (com
+     inscrição e resultado) tem de aparecer aqui mesmo que o calendário
+     oficial não traga aquela cidade — era o caso de Bagé, Lagoa Vermelha e
+     Pato Branco, que existiam no banco e não apareciam na tela. */
   return `
+  ${passadas.length ? `<div class="card">
+    <div class="linha entre"><h2>Realizadas</h2>
+      <span class="mini fraco">${passadas.length}</span></div>
+    <div class="cred-lista">${passadas.map(x => item(x)).join('')}</div>
+  </div>` : ''}
   ${proxima ? `<div class="card">
     <div class="linha entre"><h2>Próxima prova</h2>${selo('conferido', 'confirmada')}</div>
     ${item(proxima, true)}
     <div class="mini fraco mt-sm">${diasAte(proxima.data)}</div>
   </div>` : ''}
   ${futuras.length > (proxima ? 1 : 0) ? `<div class="card">
-    <h2>Calendário${proxima ? ' — próximas' : ''}</h2>
+    <h2>A realizar${proxima ? ' — próximas' : ''}</h2>
     <div class="cred-lista">${futuras.filter(x => x !== proxima).map(x => item(x)).join('')}</div>
-  </div>` : ''}
-  ${passadas.length ? `<div class="card">
-    <h2>Já realizadas</h2>
-    <div class="cred-lista">${passadas.slice(0, 20).map(x => item(x)).join('')}</div>
-    ${passadas.length > 20 ? `<p class="mini fraco mt-sm">Mostrando as 20 mais recentes de ${passadas.length}.</p>` : ''}
   </div>` : ''}`;
 }
 
@@ -7024,7 +7044,12 @@ function provasDaTemporada(ciclo) {
 
   /* 1) o que está cadastrado no portal (é o que tem inscrição/resultado) */
   const doPortal = (S.eventos || [])
-    .filter(e => e && e.dataInicio && String(e.ciclo || '') === String(ciclo))
+    /* o ciclo da prova vem do CADASTRO (pode estar gravado como o dono
+       escolheu), mas uma prova cuja DATA cai neste ciclo também entra:
+       antes o filtro só olhava o campo e uma prova lançada com ciclo errado
+       simplesmente desaparecia da temporada e do mapa. */
+    .filter(e => e && e.dataInicio &&
+      (String(e.ciclo || '') === String(ciclo) || String(cicloDaData(e.dataInicio)) === String(ciclo)))
     .map(e => ({
       cidade: e.cidade || e.local || '',
       data: String(e.dataInicio).slice(0, 10),
@@ -7072,13 +7097,29 @@ function provasDaTemporada(ciclo) {
         entra apenas quando o calendário não cobre aquela cidade naquele
         período (prova realizada antes de a ABCCC publicar a agenda). */
   const calVazio = doCalendario.length === 0;
+
+  /* A data do CADASTRO manda quando a prova já aconteceu: a ABCCC publica a
+     agenda e depois remarca. Se a operação lançou a prova com resultado, a
+     data lançada é a data real realizada (Esteio: banco 26/11, calendário
+     30/11). Sem isso a prova lançada como REALIZADA aparecia como futura. */
+  const ehMesmaProva = (of, p) => norm(of.cidade) === norm(p.cidade)
+    && Math.abs(Date.parse(of.data + 'T12:00:00') - Date.parse(p.data + 'T12:00:00'))
+       <= JANELA_MESMA_PROVA * 86400000;
+
   doPortal.forEach((p, i) => {
     if (usados.has(i)) return;
-    const jaCoberta = doCalendario.some(of =>
-      norm(of.cidade) === norm(p.cidade) &&
-      Math.abs(Date.parse(of.data + 'T12:00:00') - Date.parse(p.data + 'T12:00:00'))
-        <= 45 * 86400000);
-    if (calVazio || !jaCoberta) itens.push(p);
+    /* o portal e o calendário na mesma cidade+janela já foram unidos no passo
+       3 (o oficial venceu). Aqui entram só os que sobraram. */
+    const par = itens.find(it => ehMesmaProva(it, p));
+    if (par) {
+      /* mesma prova: vale a data lançada no portal, que é a que a operação
+         registrou como realizada */
+      par.data = p.data;
+      par.eventoId = par.eventoId || p.eventoId;
+      par.doPortal = true;
+      return;
+    }
+    if (calVazio || !doCalendario.some(of => ehMesmaProva(of, p))) itens.push(p);
   });
 
   /* 5) situação de cada uma, pela data */
@@ -10984,7 +11025,10 @@ function cavaloNovo(nome, categorias, ciclos) {
 }
 
 function adFicha() {
-  const provas = S.eventos.filter(e => e.tipo === 'credenciadora')
+  /* Qualquer prova cadastrada pode receber ficha — o CICLO vem do cadastro
+     da prova, não é escolhido aqui. Antes só apareciam as credenciadoras,
+     e uma prova do Freio do Proprietário não dava para receber ficha. */
+  const provas = S.eventos.filter(e => e && e.dataInicio && e.cidade)
     .sort((a, b) => String(b.dataInicio).localeCompare(String(a.dataInicio)));
 
   setTimeout(() => ligarFicha(), 0);
@@ -10998,10 +11042,12 @@ function adFicha() {
     <p class="mini fraco" style="margin-top:-6px">Mande a foto ou o print da ficha “Notas do Animal”. Eu leio, preencho os campos e você só confere.</p>
 
     <div class="fc-upload" id="fcUploadArea">
-      <input id="fcArquivo" type="file" accept="image/*,.pdf,.txt" style="display:none" onchange="fichaUpload()">
+      <input id="fcArquivo" type="file" accept="image/*,.pdf,.txt" multiple
+             style="display:none" onchange="fichasUpload()">
       <button class="btn verde fc-btn-up" onclick="document.getElementById('fcArquivo').click()">
-        📷 Enviar a ficha (foto ou print)</button>
-      <span class="mini fraco">PNG, JPG, PDF ou texto. A leitura acontece aqui no aparelho.</span>
+        📷 Enviar as fichas (foto, print ou várias de uma vez)</button>
+      <span class="mini fraco">PNG, JPG, PDF ou texto. Pode escolher <b>várias fichas na mesma leva</b>,
+        da mesma prova e categoria — cada arquivo vira um conjunto.</span>
     </div>
     <div id="fcLeitura" class="mt"></div>
 
@@ -12397,11 +12443,20 @@ function fichaRotulo(s) {
 
 /* nome vindo do OCR: tira os "|" soltos e o lixo de borda */
 function fichaNome(s) {
-  return String(s || '')
+  let n = String(s || '')
     .replace(/[|]{1,}/g, ' ')
     .replace(/\s+/g, ' ')
-    .replace(/^[:\s\-–—]+|[:\s\-–—]+$/g, '')
     .trim();
+  /* A LINHA PODE VIR COM O RÓTULO JUNTO: "Cavalo: TESTE UM", "Nome do
+     cavalo - TESTE UM", "Ginete : JOAO". Antes o rótulo entrava no nome
+     e o conjunto era criado como "Cavalo: TESTE UM". */
+  n = n.replace(/^\s*(nome\s+d[oa]\s+)?(cavalo|animal|ginete|propriet[aá]rio|competidor|expositor|m[aã]e|pai)\s*[:\-–—]\s*/i, '');
+  /* sem dois-pontos, só quando o resto não é um nome de verdade */
+  n = n.replace(/^\s*(nome\s+d[oa]\s+cavalo|nome\s+d[oa]\s+ginete)\s*[:\-–—]\s*/i, '');
+  n = n.replace(/^[:\s\-–—]+|[:\s\-–—]+$/g, '')
+       .replace(/\s+/g, ' ')
+       .trim();
+  return n;
 }
 
 /* o número no FIM da linha — "Andaduras 8,100", "Mangueira I: 1,500" */
@@ -12466,6 +12521,11 @@ function fichaDoTexto(texto) {
     if ((m = linha.match(/^\s*nome\s+do\s+ginete\s*[:\-–—]?\s*(.+)$/i))
      || (m = linha.match(/^\s*ginete\s*[:\-–—]\s*(.+)$/i))) {
       r.ginete = fichaNome(m[1]); return;
+    }
+    if ((m = linha.match(/^\s*(?:nome\s+d[oa]\s+)?(?:cavalo|animal)\s*[:\-–—]\s*(.+)$/i))) {
+      const nome = fichaNome(m[1]);
+      /* nome curto e sem número: é o cabeçalho mesmo */
+      if (nome) { candidatoCavalo = nome; return; }
     }
     /* box: guarda o número E a geração, que costumam vir na mesma linha */
     if ((m = linha.match(/\bbox\s*[:\-–—]?\s*(\d{1,4})/i))) {
@@ -12704,6 +12764,238 @@ function menuInferiorRestaurar() {
 
 
 /* =====================================================================
+   ENTRADA DE FICHAS EM LOTE
+
+   Na mesma prova e na mesma categoria, o operador manda a leva de fichas
+   de uma vez (uma foto ou um PDF por conjunto). Cada arquivo é lido, vira
+   uma linha de conferência e, no fim, um único clique grava todos.
+
+   O que NÃO existe aqui: adivinhar. Se a leitura de um arquivo não achar
+   cavalo e ginete, a linha fica marcada em vermelho e você corrige à mão
+   naquela linha — não entra nada torto no banco.
+   ===================================================================== */
+
+let FICHAS_LOTE = [];          /* [{nome, cavalo, ginete, media, notas, erro, status}] */
+let FICHAS_LENDO = false;
+
+async function fichasUpload() {
+  const inp = $('#fcArquivo');
+  const alvo = $('#fcLeitura');
+  if (!inp || !inp.files || !inp.files.length) return;
+  const arquivos = Array.from(inp.files);
+  if (FICHAS_LENDO) return;
+
+  const cat = ($('#fcCat') || {}).value || 'amador-a';
+  const grupo = (CATEGORIAS.find(c => c.id === cat) || {}).grupo || 'A';
+  const divisor = grupo === 'B' ? 6 : 8;
+
+  FICHAS_LENDO = true;
+  FICHAS_LOTE = [];
+  desenharLote(`Lendo ${arquivos.length} ficha(s)…`);
+
+  for (let i = 0; i < arquivos.length; i++) {
+    const f = arquivos[i];
+    const linha = { nome: f.name, cavalo: '', ginete: '', notas: [], soma: 0,
+      divisor, media: null, erro: null, status: 'lendo' };
+    FICHAS_LOTE.push(linha);
+    desenharLote(`Lendo ${i + 1} de ${arquivos.length}: ${f.name}`);
+
+    try {
+      const texto = await textoDaFicha(f);
+      const lido = fichaDoTexto(texto);
+      linha.cavalo = (lido.cavalo || '').trim();
+      linha.ginete = (lido.ginete || '').trim();
+      linha.notas = (lido.notas || []).filter(n => n && n.valor != null);
+      linha.soma = linha.notas.reduce((a, n) => a + Number(n.valor || 0), 0);
+      linha.media = linha.notas.length
+        ? Math.round(linha.soma / divisor * 1000) / 1000 : null;
+      linha.pai = lido.pai || ''; linha.mae = lido.mae || '';
+      linha.box = lido.box != null ? lido.box : '';
+      linha.status = (linha.cavalo && linha.ginete) ? 'ok' : 'incompleta';
+      if (!linha.cavalo || !linha.ginete) {
+        linha.erro = 'Não achei ' + [!linha.cavalo ? 'o cavalo' : '', !linha.ginete ? 'o ginete' : '']
+          .filter(Boolean).join(' e ') + ' nesta ficha.';
+      }
+    } catch (e) {
+      linha.status = 'erro';
+      linha.erro = e.message || 'não consegui ler';
+    }
+    desenharLote();
+  }
+
+  FICHAS_LENDO = false;
+  inp.value = '';                    /* permite mandar outra leva igual */
+  desenharLote();
+}
+
+/* lê um arquivo e devolve o texto bruto — mesma regra da ficha única */
+async function textoDaFicha(f) {
+  const nome = (f.name || '').toLowerCase();
+  const ehImagem = /^image\//.test(f.type) || /\.(png|jpe?g|webp|bmp|gif|heic)$/.test(nome);
+  const ehPDF = /\.pdf$/.test(nome);
+  const ehTxt = /\.(txt|csv)$/.test(nome);
+  if (ehTxt) return await f.text();
+  if (ehImagem) return await fichaOCRImagem(f, () => { });
+  if (ehPDF) {
+    const t = await pdfExtrairTexto(f);
+    if (String(t).trim().length < 40) throw new Error('PDF digitalizado (só imagem). Tire um print e envie a imagem.');
+    return t;
+  }
+  throw new Error('formato não suportado');
+}
+
+/* ---------- tela da leva ---------- */
+function desenharLote(msg) {
+  const alvo = $('#fcLeitura');
+  if (!alvo) return;
+  if (!FICHAS_LOTE.length) { alvo.innerHTML = msg ? `<div class="vazio-mini">${esc(msg)}</div>` : ''; return; }
+
+  const ok = FICHAS_LOTE.filter(l => l.status === 'ok' && l.media != null).length;
+  const pend = FICHAS_LOTE.length - ok;
+
+  alvo.innerHTML = `
+    <div class="lote-cab">
+      <b>${FICHAS_LOTE.length} ficha(s) nesta leva</b>
+      <span class="mini ${pend ? 'aviso-txt' : 'fraco'}">
+        ${ok} pronta(s) para gravar${pend ? ` · ${pend} precisam de atenção` : ''}</span>
+    </div>
+    ${msg ? `<div class="mini fraco">${esc(msg)}</div>` : ''}
+    <div class="lote-lista">
+      ${FICHAS_LOTE.map((l, i) => linhaLote(l, i)).join('')}
+    </div>
+    <div class="linha mt">
+      <button class="btn verde" onclick="fichasGravarLote()" ${ok ? '' : 'disabled'}>
+        Gravar ${ok} ficha(s) na prova</button>
+      <button class="btn sec" onclick="fichasLimparLote()">Descartar a leva</button>
+    </div>
+    <p class="mini fraco mt-sm">Grava como provisório, igual à ficha única. A conferência da
+      primeira linha é a sua referência: se o cavalo e o ginete estão certos, a média veio certa.</p>`;
+}
+
+function linhaLote(l, i) {
+  const ruim = l.status === 'erro' || l.status === 'incompleta';
+  return `<div class="lote-item ${ruim ? 'ruim' : l.status === 'lendo' ? 'lendo' : 'boa'}">
+    <div class="lote-num">${i + 1}</div>
+    <div class="lote-campos">
+      <div class="linha-form">
+        <div class="campo" style="flex:1 1 150px"><label>Cavalo</label>
+          <input value="${esc(l.cavalo)}" oninput="fichaLoteEditar(${i},'cavalo',this.value)"></div>
+        <div class="campo" style="flex:1 1 150px"><label>Ginete</label>
+          <input value="${esc(l.ginete)}" oninput="fichaLoteEditar(${i},'ginete',this.value)"></div>
+        <div class="campo" style="flex:0 0 84px"><label>Média</label>
+          <input value="${l.media == null ? '' : num(l.media, 3)}" readonly class="ro"></div>
+      </div>
+      <div class="mini fraco">
+        ${l.notas.length} média(s) lida(s)
+        ${l.erro ? ` · <b class="aviso-txt">${esc(l.erro)}</b>` : ''}
+        ${l.status === 'lendo' ? ' · lendo…' : ''}
+        <span class="lote-arq">${esc(l.nome)}</span>
+      </div>
+    </div>
+  </div>`;
+}
+
+function fichaLoteEditar(i, campo, valor) {
+  const l = FICHAS_LOTE[i];
+  if (!l) return;
+  l[campo] = valor;
+  const ok = !!(l.cavalo.trim() && l.ginete.trim());
+  l.status = ok ? (l.media != null ? 'ok' : 'incompleta') : 'incompleta';
+  l.erro = ok ? (l.media != null ? null : 'Nenhuma média foi lida nesta ficha.')
+    : 'Informe o cavalo e o ginete.';
+  /* atualiza só o estado visual, sem perder o foco do campo */
+  const el = document.querySelectorAll('.lote-item')[i];
+  if (el) {
+    el.className = 'lote-item ' + (l.status === 'ok' ? 'boa' : 'ruim');
+    const info = el.querySelector('.mini');
+    if (info) {
+      info.innerHTML = `${l.notas.length} média(s) lida(s)`
+        + (l.erro ? ` · <b class="aviso-txt">${esc(l.erro)}</b>` : '')
+        + `<span class="lote-arq">${esc(l.nome)}</span>`;
+    }
+  }
+  const botao = document.querySelector('.lote-cab + div + .lote-lista')
+    ? document.querySelector('button[onclick="fichasGravarLote()"]') : null;
+  const ok2 = FICHAS_LOTE.filter(x => x.status === 'ok' && x.media != null).length;
+  if (botao) { botao.disabled = !ok2; botao.textContent = `Gravar ${ok2} ficha(s) na prova`; }
+}
+
+function fichasLimparLote() {
+  FICHAS_LOTE = [];
+  const alvo = $('#fcLeitura'); if (alvo) alvo.innerHTML = '';
+  const r = $('#fcResultado'); if (r) r.innerHTML = '';
+}
+
+/* ---------- gravar a leva ---------- */
+function fichasGravarLote() {
+  const cat = ($('#fcCat') || {}).value || 'amador-a';
+  const evId = ($('#fcEvento') || {}).value;
+  const ev = evId && evId !== '__nova' ? eventoDe(evId) : null;
+
+  /* prova nova pela ficha: usa os campos da prova nova (mesma regra da ficha única) */
+  let dadosProva = null;
+  if (evId === '__nova') {
+    const nome = (($('#fcPrNome') || {}).value || '').trim();
+    const cidade = (($('#fcPrCid') || {}).value || '').trim();
+    const uf = (($('#fcPrUf') || {}).value || '').trim().toUpperCase();
+    const data = ($('#fcPrData') || {}).value;
+    const ciclo = ($('#fcPrCiclo') || {}).value;
+    if (!nome || !cidade || uf.length !== 2 || !data) {
+      toast('Para criar a prova: nome, cidade, UF e data.', 'erro'); return;
+    }
+    dadosProva = { nome, cidade, uf, data, ciclo };
+  }
+
+  const boas = FICHAS_LOTE.filter(l => l.status === 'ok' && l.media != null && l.cavalo.trim() && l.ginete.trim());
+  if (!boas.length) { toast('Nenhuma ficha pronta para gravar.', 'erro'); return; }
+
+  const grupo = (CATEGORIAS.find(c => c.id === cat) || {}).grupo || 'A';
+  const divisor = grupo === 'B' ? 6 : 8;
+  const cicloLido = ev ? ev.ciclo : (dadosProva && dadosProva.ciclo);
+
+  const aceitos = boas.map(l => ({
+    cat, cavalo: l.cavalo.trim(), ginete: l.ginete.trim(),
+    registro: '', box: l.box || null, mae: l.mae || '', pai: l.pai || '',
+    notas: l.notas, quantidade: l.notas.length, soma: l.soma, divisor,
+    esperado: divisor, media: l.media, problema: null
+  }));
+
+  const plano = {
+    modelo: 'ficha', nomeArquivo: `Fichas em lote — ${categoriaDe(cat).nome}`,
+    eventoId: ev ? ev.id : null, provaNova: dadosProva,
+    aceitos, rejeitados: [], avisos: [], total: aceitos.length
+  };
+
+  /* prova nova: cria uma só para a leva inteira */
+  if (dadosProva) {
+    const novo = {
+      id: uid('ev'), nome: dadosProva.nome, cidade: dadosProva.cidade, uf: dadosProva.uf,
+      dataInicio: dadosProva.data, ciclo: dadosProva.ciclo, tipo: 'credenciadora',
+      status: 'rascunho', documento: 'Fichas do animal',
+      criadoEm: new Date().toISOString().slice(0, 16).replace('T', ' ')
+    };
+    S.eventos.push(novo);
+    plano.eventoId = novo.id;
+  }
+
+  const r = maestroAplicar(plano);
+  if (!r.ok) { toast(r.msg || 'Não foi possível gravar.', 'erro'); return; }
+
+  recalcularProva(plano.eventoId);
+  salvar();
+
+  const msg = `<b>${aceitos.length} ficha(s) gravada(s)</b> em ${esc(categoriaDe(cat).nome)}`
+    + ` · ${r.criados} cadastro(s) criado(s), ${r.atualizados} atualizado(s).`
+    + (dadosProva ? ` A prova <b>${esc(dadosProva.nome)}</b> foi criada como rascunho.` : '')
+    + ` <a href="#/admin/sumulas">Conferir as médias</a>.`;
+  FICHAS_LOTE = [];
+  FICHA_MSG = msg;
+  toast('Leva de fichas gravada.');
+  render();
+}
+
+
+/* =====================================================================
    BOOT — inicialização, PWA, atalhos de teclado
    ===================================================================== */
 
@@ -12762,6 +13054,18 @@ function iniciar() {
          temporada. Era o que fazia o total oscilar entre 38 e 41 e sumir
          com Araranguá (11/02/2027) do mapa. */
       try { normalizarTiposCalendario(); } catch (e) { console.warn('[tipos] falhou:', e.message); }
+      /* se o banco não carregou, DIZ na tela: ele está no celular, sem devtools */
+      if (API.erro) {
+        try {
+          const av = document.createElement('div');
+          av.className = 'aviso aviso-erro';
+          av.style.cssText = 'position:fixed;left:8px;right:8px;bottom:64px;z-index:9999;font-size:12px';
+          av.innerHTML = '<b>Não consegui carregar os dados do servidor.</b><br>'
+            + 'O que aparece na tela pode estar incompleto. '
+            + '<a href="#" onclick="location.reload();return false">Recarregar</a>';
+          document.body.appendChild(av);
+        } catch (e) { }
+      }
       try { normalizarCadastros(); } catch (e) { }
       const tok = Store.get(CHAVE + '-token', null);
       if (tok) { API.token = tok; }
@@ -12794,9 +13098,18 @@ function iniciar() {
 }
 
 function registrarServiceWorker() {
-  /* PWA: em file:// não há service worker; em http(s), registra se existir sw.js ao lado */
-  if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
-    navigator.serviceWorker.register('sw.js').catch(() => { });
+  /* ATENÇÃO — o registro do service worker foi REMOVIDO de propósito.
+     O hospedeiro devolve o index.html para qualquer caminho desconhecido,
+     então 'sw.js' chegava como HTML com status 200. O navegador registrava
+     esse HTML como service worker, ele falhava ao interpretar e ficava
+     pegando o controle de escopo: a partir daí o /api/dados podia voltar
+     HTML em vez de JSON, e o app perdia eventos e inscrições do banco
+     (o Esteio cadastrado não aparecia no ranking por isso).
+     Não há ganho de PWA que pague esse risco: o portal é servido online. */
+  if ('serviceWorker' in navigator && navigator.serviceWorker.getRegistrations) {
+    navigator.serviceWorker.getRegistrations().then(rs => {
+      rs.forEach(r => r.unregister().catch(() => { }));
+    }).catch(() => { });
   }
 }
 
@@ -14896,6 +15209,30 @@ main>.wrap>*:nth-child(n+4){animation-delay:.08s}
 `;
 
 const TEMA_EXTRA = `
+/* ============ ENTRADA DE FICHAS EM LOTE ============ */
+.lote-cab{display:flex;align-items:baseline;justify-content:space-between;gap:10px;margin-bottom:8px}
+.lote-lista{display:flex;flex-direction:column;gap:8px}
+.lote-item{
+  display:flex;gap:10px;align-items:flex-start;
+  border:1px solid var(--linha);border-radius:11px;padding:10px 12px;background:var(--papel);
+  min-width:0;
+}
+.lote-item.boa{border-left:3px solid #2e7d5b}
+.lote-item.ruim{border-left:3px solid #b23a3a;background:#fdf6f6}
+.lote-item.lendo{border-left:3px solid #b8862b;opacity:.8}
+.lote-num{
+  flex:0 0 22px;width:22px;height:22px;border-radius:50%;
+  background:var(--papel-2);display:flex;align-items:center;justify-content:center;
+  font-size:11px;font-weight:800;color:var(--marinho,#142a44);
+}
+.lote-campos{flex:1 1 auto;min-width:0}
+.lote-campos .campo label{font-size:10px}
+.lote-campos input{font-size:12.5px;padding:6px 8px}
+.lote-campos input.ro{background:var(--papel-2);color:#6b7280}
+.lote-arq{display:block;margin-top:2px;font-size:9.5px;color:#aab2bf;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+.aviso-txt{color:#b23a3a;font-weight:600}
+
 .previa-hero{
   min-height:110px;border-radius:11px;border:1px solid var(--linha);
   background-size:cover;background-position:center 46%;
