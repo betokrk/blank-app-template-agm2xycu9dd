@@ -3249,7 +3249,7 @@ function rodapeHTML() {
         <h4>Privacidade</h4>
         <p>Contato de anunciante protegido. Dados pessoais mínimos. Política de correção e exclusão na área do usuário.</p>
         <p class="mini">Ciclo ${esc(S.cicloAtivo)}${dataCarga() ? ' · dados de ' + dataCarga() : ''}</p>
-        <p class="mini fraco" title="Versão do site">versão 2026-11-28 22:27 · 20880ef</p>
+        <p class="mini fraco" title="Versão do site">versão 2026-11-28 22:36 · 6777906</p>
       </div>
     </div>
   </div></footer>`;
@@ -6506,9 +6506,13 @@ const GEO_CIDADES = {
    latitude. Sem esse fator o mapa sai esticado na vertical — foi o que
    aconteceu na primeira versão. Aqui a caixa é calculada a partir da
    própria malha, então o desenho mantém a proporção real. */
+/* O mapa do Sul é vertical: incluir DF/SP deixava a caixa altíssima e
+   espremia o conteúdo. Desenhamos RS, SC e PR — onde estão as provas — e
+   as cidades de fora aparecem listadas abaixo do mapa. */
+const GEO_UFS = ['RS', 'SC', 'PR'];
 const GEO_BOX = (() => {
   let lon0 = 999, lon1 = -999, lat0 = 999, lat1 = -999;
-  Object.keys(GEO_ESTADOS).forEach(uf => {
+  GEO_UFS.forEach(uf => {
     (GEO_ESTADOS[uf] || []).forEach(anel => anel.forEach(([lon, lat]) => {
       if (lon < lon0) lon0 = lon;
       if (lon > lon1) lon1 = lon;
@@ -6520,7 +6524,7 @@ const GEO_BOX = (() => {
   const k = Math.cos(latMed * Math.PI / 180);   /* fator de longitude */
   const larg = (lon1 - lon0) * k;
   const alt = (lat1 - lat0);
-  const W = 640;
+  const W = 520;
   const H = Math.round(W * alt / larg);         /* altura pela proporção real */
   return { lon0, lon1, lat0, lat1, k, w: W, h: H };
 })();
@@ -6540,7 +6544,7 @@ function geoProj(lat, lon) {
 function mapaSVG(provas, ciclo) {
   const c = geoCx();
   let d = '';
-  Object.keys(GEO_ESTADOS).forEach(uf => {
+  GEO_UFS.forEach(uf => {
     (GEO_ESTADOS[uf] || []).forEach(anel => {
       if (!anel || anel.length < 3) return;
       d += 'M' + anel.map(([lon, lat]) => geoProj(lat, lon).join(',')).join('L') + 'Z';
@@ -6636,6 +6640,10 @@ function mapaProvas(ciclo) {
 const PASSO_LEQUE = 19;     /* distância entre pinos vizinhos, em unidades */
 
 function pinosDeslocados(provas) {
+  /* quais provas ganham rótulo: as realizadas e as 4 próximas. Com 38 provas
+     o mapa virava um emaranhado de texto e perdia a leitura. */
+  const futuras = provas.filter(x => !x.feita);
+  const marcadas = new Set(futuras.slice(0, 4));
   /* agrupa por cidade normalizada, preservando a ordem cronológica */
   const grupos = new Map();
   provas.forEach(p => {
@@ -6650,7 +6658,7 @@ function pinosDeslocados(provas) {
     lista.forEach((p, i) => {
       /* posição no leque: -1, 0, +1 ... multiplicada pelo passo */
       const off = n === 1 ? 0 : (i - (n - 1) / 2) * PASSO_LEQUE;
-      saida.push(pinoProva(p, i, n, off));
+      saida.push(pinoProva(p, i, n, off, p.feita || marcadas.has(p)));
     });
   });
 
@@ -6661,7 +6669,7 @@ function pinosDeslocados(provas) {
 }
 
 /* ---------------- pino ---------------- */
-function pinoProva(p, i, nCidade, off) {
+function pinoProva(p, i, nCidade, off, comRotulo) {
   const g = GEO_CIDADES[p.cidade];
   if (!g) return '';                      /* sem coordenada: não inventa lugar */
   const [x0, y0] = geoProj(g.lat, g.lon);
@@ -6691,10 +6699,10 @@ function pinoProva(p, i, nCidade, off) {
       <circle class="pino-halo" r="14"/>
       <circle class="pino-corpo" r="6.6" filter="url(#pinSombra)"/>
       ${p.feita ? '<circle class="pino-miolo" r="2.3"/>' : ''}
-      <g class="pino-lab">
-        <text class="pino-rot" x="${esq ? -11 : 11}" y="4" text-anchor="${esq ? 'end' : 'start'}">${esc(p.cidade)}</text>
-        <text class="pino-data" x="${esq ? -11 : 11}" y="15" text-anchor="${esq ? 'end' : 'start'}">${esc(dd)}</text>
-      </g>
+      ${comRotulo ? `<g class="pino-lab">
+        <text class="pino-rot" x="${esq ? -10 : 10}" y="3.5" text-anchor="${esq ? 'end' : 'start'}">${esc(p.cidade)}</text>
+        <text class="pino-data" x="${esq ? -10 : 10}" y="14" text-anchor="${esq ? 'end' : 'start'}">${esc(dd)}</text>
+      </g>` : ''}
       ${dentro}
     </g>`;
 }
@@ -6721,6 +6729,10 @@ function blocoMapa(ciclo) {
 
   return `
   <div class="mapa-bloco">
+    <div class="mapa-titulo">
+      <h2>Mapa das provas ${esc(ciclo)}</h2>
+      <a class="mapa-ver" href="#/provas">Ver todas as provas →</a>
+    </div>
     <div class="mapa-topo">
       <div class="mapa-legenda">
         <span class="lg-item"><i class="lg-dot feita"></i>Já realizada${feitas.length ? ` · ${feitas.length}` : ''}</span>
@@ -13069,12 +13081,22 @@ table.tabela tbody tr:nth-child(1) td:first-child{font-weight:800;color:var(--az
   background:var(--papel);border:1px solid var(--linha);border-radius:var(--raio);
   overflow:hidden;margin-bottom:14px;box-shadow:var(--sombra);
 }
+.mapa-titulo{
+  display:flex;align-items:center;gap:10px;
+  padding:12px 13px 10px;border-bottom:1px solid var(--linha-2);
+}
+.mapa-titulo h2{
+  font-size:14.5px;font-weight:800;letter-spacing:-.02em;margin:0;color:var(--texto);
+}
+.mapa-ver{
+  margin-left:auto;font-size:11px;font-weight:600;color:var(--azul);white-space:nowrap;
+}
 .mapa-topo{
   display:flex;align-items:center;gap:12px;flex-wrap:wrap;
-  padding:11px 14px;border-bottom:1px solid var(--linha-2);background:var(--papel-2);
+  padding:7px 13px;border-bottom:1px solid var(--linha-2);background:var(--papel-2);
 }
 .mapa-legenda{display:flex;align-items:center;gap:16px;flex-wrap:wrap}
-.lg-item{display:inline-flex;align-items:center;gap:6px;font-size:11.5px;
+.lg-item{display:inline-flex;align-items:center;gap:5px;font-size:11px;
   font-weight:600;color:var(--texto-medio)}
 .lg-dot{width:9px;height:9px;border-radius:50%;flex:0 0 auto;display:block}
 .lg-dot.feita{background:var(--azul)}
@@ -13138,13 +13160,13 @@ table.tabela tbody tr:nth-child(1) td:first-child{font-weight:800;color:var(--az
 .pino.futura .pino-halo{fill:rgba(127,141,166,.08)}
 /* rótulo do pino: cidade e dia, legível sem poluir */
 .pino-rot{
-  font-family:var(--sans);font-size:9.5px;font-weight:700;fill:#2b3448;
-  paint-order:stroke;stroke:rgba(255,255,255,.92);stroke-width:2.4px;
+  font-family:var(--sans);font-size:8.5px;font-weight:700;fill:#26303f;
+  paint-order:stroke;stroke:#fff;stroke-width:2.8px;
   stroke-linejoin:round;letter-spacing:-.01em;
 }
 .pino-data{
-  font-family:var(--sans);font-size:8px;font-weight:600;fill:#7c8698;
-  paint-order:stroke;stroke:rgba(255,255,255,.92);stroke-width:2.2px;
+  font-family:var(--sans);font-size:7px;font-weight:700;fill:#8b94a4;
+  paint-order:stroke;stroke:#fff;stroke-width:2.4px;
   stroke-linejoin:round;font-variant-numeric:tabular-nums;
 }
 .pino.feita.ativa .pino-rot{fill:var(--azul)}
@@ -13321,12 +13343,21 @@ body.gaveta-aberta .btn-gaveta .trilha:nth-child(3){transform:translateY(-5.9px)
 }
 .prog-prox b{color:var(--texto);font-weight:700}
 
-/* o mapa ocupa a largura toda agora que não tem a lista ao lado */
+/* o mapa ocupa a largura toda, sem a lista ao lado: menos moldura */
 .mapa-grade{display:block}
-@media (min-width:820px){
-  .mapa-area{border-right:0}
-  .mapa-svg{max-width:100%}
-  .mapa-bloco .mapa-svg{max-height:none}
+.mapa-area{padding:2px}
+.mapa-bloco{margin-bottom:12px}
+/* Sem max-height: limitar a ALTURA de um svg com preserveAspectRatio
+   estica o desenho (foi o que aconteceu). Para caber menos, limitamos a
+   LARGURA — a altura vem da proporção real da malha. */
+.mapa-svg{max-width:290px;margin:0 auto}
+@media (min-width:700px){ .mapa-svg{max-width:380px} }
+@media (min-width:820px){ .mapa-svg{max-width:420px} }
+@media (max-width:380px){ .mapa-svg{max-width:255px} }
+@media (max-width:640px){
+  .mapa-area{padding:0}
+  .mapa-titulo{padding:10px 11px 8px}
+  .mapa-topo{padding:6px 11px}
 }
 
 /* ================================ 25. FORMULÁRIOS ====================== */
@@ -13407,6 +13438,24 @@ footer.rodape a:hover{color:var(--azul)}
 /* ================================ 29. ADMIN ============================ */
 /* Admin: mesma linguagem, superfície clara e densa */
 .painel-admin,.menu-admin{background:var(--fundo);color:var(--texto)}
+/* Menu do admin: no celular era uma faixa horizontal com rolagem e os
+   últimos itens (Provas, Credenciadoras) ficavam fora da tela, sem pista
+   de que dava para rolar. Agora quebra em grade: tudo visível de uma vez. */
+.menu-admin{
+  display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;
+  overflow:visible;flex-wrap:wrap;
+}
+.menu-admin a{
+  padding:9px 11px;text-align:left;line-height:1.25;
+  border:1px solid var(--linha);background:var(--papel);
+  white-space:normal;overflow-wrap:break-word;
+}
+@media (min-width:700px){
+  .menu-admin{grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+}
+@media (min-width:1100px){
+  .menu-admin{grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}
+}
 .menu-admin a{border-radius:var(--raio-sm);font-weight:600;font-size:13px;
   color:var(--texto-medio);transition:background var(--trans),color var(--trans)}
 .menu-admin a.on,.menu-admin a:hover{background:var(--azul);color:#fff;font-weight:700}
