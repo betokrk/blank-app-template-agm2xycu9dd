@@ -3221,7 +3221,7 @@ function rodapeHTML() {
         <h4>Privacidade</h4>
         <p>Contato de anunciante protegido. Dados pessoais mínimos. Política de correção e exclusão na área do usuário.</p>
         <p class="mini">Ciclo ${esc(S.cicloAtivo)}${dataCarga() ? ' · dados de ' + dataCarga() : ''}</p>
-        <p class="mini fraco" title="Versão do site">versão 2026-11-28 22:03 · bb206cf</p>
+        <p class="mini fraco" title="Versão do site">versão 2026-11-28 22:11 · 9473352</p>
       </div>
     </div>
   </div></footer>`;
@@ -3482,11 +3482,6 @@ function pgInicio(el, r) {
     </div>
   </div>
 
-  <!-- Mapa das provas: realizadas (clique abre) e a realizar -->
-  <section class="sec">
-    ${blocoMapa(cicloOk)}
-  </section>
-
   <!-- Ranking por categoria -->
   <section class="sec">
     <div class="sec-cab">
@@ -3516,6 +3511,31 @@ function pgInicio(el, r) {
     </div>
   </section>
 
+  <!-- Mapa das provas: realizadas (clique abre) e a realizar -->
+  <section class="sec">
+    ${blocoMapa(cicloOk)}
+  </section>
+
+  <!-- % de provas realizadas vs a realizar (o gráfico que ele pediu de volta) -->
+  ${totalProvas ? `<section class="sec">
+    <div class="sec-cab">
+      <h2>Provas da temporada ${esc(cicloOk)}</h2>
+    </div>
+    <div class="card">
+      <div class="prog-topo">
+        <span class="prog-n"><b>${feitas}</b> de ${totalProvas}</span>
+        <span class="prog-pct">${pctProvas}%</span>
+      </div>
+      <div class="prog-barra" role="img" aria-label="${pctProvas}% das provas realizadas">
+        <span class="prog-feito" style="width:${pctProvas}%"></span>
+      </div>
+      <div class="prog-leg">
+        <span class="td-par"><i class="dot-azul"></i>${feitas} realizadas</span>
+        <span class="td-par"><i class="dot-cinza"></i>${Math.max(totalProvas - feitas, 0)} a realizar</span>
+      </div>
+      ${proximaProva ? `<div class="prog-prox">Próxima: <b>${esc(proximaProva.cidade)}</b> · ${esc(dataBR(proximaProva.data))}</div>` : ''}
+    </div>
+  </section>` : ''}
 `;
 
   /* na home o topo do app fica oculto: a gaveta vive aqui */
@@ -6610,7 +6630,7 @@ function pinoProva(p, i) {
 function blocoMapa(ciclo) {
   const provas = mapaProvas(ciclo);
   if (!provas.length) return '';
-  const semCoord = provas.filter(p => !GEO_CIDADES[p.cidade]);
+
   const noMapa = provas.filter(p => GEO_CIDADES[p.cidade]);
   const feitas = noMapa.filter(p => p.feita);
   const futuras = noMapa.filter(p => !p.feita);
@@ -6644,13 +6664,6 @@ function blocoMapa(ciclo) {
         </div>
         ${mapaSVG(provas, ciclo)}
       </div>
-      <aside class="mapa-lista">
-        <div class="ml-grupo">Já realizadas</div>
-        ${lista(feitas.filter(p => p.aberta).concat(feitas.filter(p => !p.aberta)), 'Nenhuma prova realizada neste ciclo.')}
-        <div class="ml-grupo">Vão acontecer</div>
-        ${lista(futuras, 'Nenhuma prova futura neste ciclo.')}
-        ${semCoord.length ? `<div class="ml-aviso">${semCoord.length} cidade(s) do calendário sem ponto no mapa: ${esc(semCoord.map(p => p.cidade).join(', '))}</div>` : ''}
-      </aside>
     </div>
   </div>`;
 }
@@ -6683,12 +6696,18 @@ function ligarZoomMapa() {
     area.dataset.zoom = esc.toFixed(2);
   };
 
+  /* Limite do deslocamento.
+     Na tela, o desenho ocupa [tx, tx + esc*W]. Para não aparecer fundo
+     sobrando, tx tem de ficar entre -(esc-1)*W e 0 (idem em Y).
+     A versão anterior dividia por esc, e o limite encolhia conforme se
+     ampliava: o mapa travava no canto superior esquerdo e não dava para
+     chegar nas cidades do sul/oeste. */
   const limita = () => {
     const W = cx.w, H = cx.h;
-    const limiteX = (W * esc - W) / esc;
-    const limiteY = (H * esc - H) / esc;
-    tx = Math.min(0, Math.max(-limiteX, tx));
-    ty = Math.min(0, Math.max(-limiteY, ty));
+    const limX = (esc - 1) * W;
+    const limY = (esc - 1) * H;
+    tx = Math.min(0, Math.max(-limX, tx));
+    ty = Math.min(0, Math.max(-limY, ty));
   };
 
   /* zoom com pivô num ponto do viewBox */
@@ -6743,8 +6762,11 @@ function ligarZoomMapa() {
     b.onclick = (ev) => {
       ev.preventDefault();
       const acao = b.dataset.zoom;
-      if (acao === 'mais') zoomEm(1.4, cx.w / 2, cx.h / 2);
-      else if (acao === 'menos') zoomEm(1 / 1.4, cx.w / 2, cx.h / 2);
+      /* centro do que está sendo visto agora (não o centro do desenho) */
+      const cVistoX = (cx.w / 2 - tx) / esc;
+      const cVistoY = (cx.h / 2 - ty) / esc;
+      if (acao === 'mais') zoomEm(1.4, cVistoX, cVistoY);
+      else if (acao === 'menos') zoomEm(1 / 1.4, cVistoX, cVistoY);
       else { esc = 1; tx = 0; ty = 0; aplica(); }
     };
   });
@@ -12994,7 +13016,7 @@ table.tabela tbody tr:nth-child(1) td:first-child{font-weight:800;color:var(--az
 }
 @media (min-width:820px){
   .mapa-area{display:flex;align-items:center;justify-content:center}
-  .mapa-svg{max-width:520px}
+  .mapa-svg{max-width:560px}
 }
 .mapa-terra{fill:#fff;stroke:none}
 .mapa-borda{fill:none;stroke:#c9d3e4;stroke-width:1.1;stroke-linejoin:round}
@@ -13181,6 +13203,36 @@ body.gaveta-aberta .btn-gaveta .trilha:nth-child(3){transform:translateY(-5.9px)
 .mapa-svg .pino-lab{opacity:1;transition:opacity .15s ease}
 .mapa-area[data-zoom="1.00"] .pino-lab,
 .mapa-area:not([data-zoom]) .pino-lab{opacity:1}
+
+/* ===================== 24f. PROGRESSO DAS PROVAS ====================== */
+.prog-topo{display:flex;align-items:baseline;gap:10px;margin-bottom:9px}
+.prog-n{font-size:13px;color:var(--texto-medio);font-weight:600}
+.prog-n b{font-size:19px;font-weight:800;color:var(--texto);letter-spacing:-.03em;
+  font-variant-numeric:tabular-nums}
+.prog-pct{margin-left:auto;font-size:20px;font-weight:800;color:var(--azul);
+  letter-spacing:-.035em;font-variant-numeric:tabular-nums}
+.prog-barra{
+  height:9px;border-radius:999px;background:#e4e8f0;overflow:hidden;display:flex;
+}
+.prog-feito{
+  display:block;height:100%;border-radius:999px;
+  background:linear-gradient(90deg,var(--azul),#3d6bff);
+  transition:width .5s cubic-bezier(.2,.85,.3,1);
+}
+.prog-leg{display:flex;align-items:center;gap:16px;flex-wrap:wrap;margin-top:10px}
+.prog-prox{
+  margin-top:11px;padding-top:10px;border-top:1px solid var(--linha-2);
+  font-size:11.5px;color:var(--texto-fraco);
+}
+.prog-prox b{color:var(--texto);font-weight:700}
+
+/* o mapa ocupa a largura toda agora que não tem a lista ao lado */
+.mapa-grade{display:block}
+@media (min-width:820px){
+  .mapa-area{border-right:0}
+  .mapa-svg{max-width:100%}
+  .mapa-bloco .mapa-svg{max-height:none}
+}
 
 /* ================================ 25. FORMULÁRIOS ====================== */
 .campo label,.fc-rot,.ia-rot{
