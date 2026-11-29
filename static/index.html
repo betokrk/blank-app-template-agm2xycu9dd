@@ -3472,7 +3472,7 @@ function rodapeHTML() {
         <h4>Privacidade</h4>
         <p>Contato de anunciante protegido. Dados pessoais mínimos. Política de correção e exclusão na área do usuário.</p>
         <p class="mini">Ciclo ${esc(S.cicloAtivo)}${dataCarga() ? ' · dados de ' + dataCarga() : ''}</p>
-        <p class="mini fraco" title="Versão do site">versão 2026-11-29 15:05 · a4a014c</p>
+        <p class="mini fraco" title="Versão do site">versão 2026-11-29 15:09 · bef92da</p>
       </div>
     </div>
   </div></footer>`;
@@ -6989,195 +6989,93 @@ function mapaSVG(provas, ciclo) {
    não podem aparecer no mapa do freio.
    ===================================================================== */
 /* =====================================================================
-   TODAS AS PROVAS DA TEMPORADA, POR TIPO
+   TODAS AS PROVAS DA TEMPORADA, POR TIPO — UMA FONTE SÓ
 
-   Fonte da contagem da home. Cada prova entra em UM tipo só, com o tipo
-   vindo do calendário oficial da ABCCC + as provas cadastradas no portal.
-   Final e ranking existem aqui para aparecer na lista de composição, mas
-   nunca contam como credenciadora.
+   O portal tem duas origens de prova e elas discordam em alguns casos:
+
+     · o CALENDÁRIO OFICIAL da ABCCC (cidade, data e tipo publicados);
+     · o que a operação CADASTROU no painel (tem inscrição e resultado).
+
+   Elas são a MESMA prova quando a cidade bate e a data está perto. Nesses
+   casos o oficial manda na data e no tipo — foi assim que um "Esteio
+   26/11 credenciadora" do banco, que não existe, ficou duplicado com o
+   "Esteio 30/11 parafreio" do calendário e o total oscilava entre 41 e 42.
+   Se a prova cadastrada tem resultado, ela continua abrindo o resultado,
+   mas com a data e o tipo oficiais.
+
+   Cada prova entra em UM tipo só: credenciadora, freio, parafreio, final
+   ou ranking. Final e ranking NUNCA contam como credenciadora.
    ===================================================================== */
+const TIPOS_PROVA = ['credenciadora', 'freio', 'parafreio', 'final', 'ranking'];
+const JANELA_MESMA_PROVA = 7;          /* dias: mesma cidade, mesma prova */
+
 function provasDaTemporada(ciclo) {
   const hoje = hojeISO();
-  const itens = [];
-  const vistos = new Set();
-  const chave = (cidade, data) => norm(String(cidade || '')) + '|' +
-    String(data || '').slice(0, 10) + '|';
-  const temResultado = new Set((S.inscricoes || []).map(i => i.eventoId));
 
-  /* 1) o que está cadastrado no portal manda (tem resultado, inscrição) */
-  (S.eventos || []).forEach(e => {
-    if (!e.dataInicio) return;
-    if (String(e.ciclo || '') !== String(ciclo)) return;
-    const tipo = ['credenciadora', 'freio', 'parafreio', 'final', 'ranking'].includes(e.tipo)
-      ? e.tipo : 'credenciadora';
-    const cidade = e.cidade || e.local || '';
-    const k = chave(cidade, e.dataInicio) + tipo;
-    if (vistos.has(k)) return;
-    vistos.add(k);
-    itens.push({
-      cidade, data: String(e.dataInicio).slice(0, 10), tipo,
-      feita: String(e.dataInicio) <= hoje,
-      aberta: temResultado.has(e.id), eventoId: e.id, nome: e.nome || ''
-    });
-  });
+  /* 1) o que está cadastrado no portal (é o que tem inscrição/resultado) */
+  const doPortal = (S.eventos || [])
+    .filter(e => e && e.dataInicio && String(e.ciclo || '') === String(ciclo))
+    .map(e => ({
+      cidade: e.cidade || e.local || '',
+      data: String(e.dataInicio).slice(0, 10),
+      tipo: TIPOS_PROVA.includes(e.tipo) ? e.tipo : 'credenciadora',
+      eventoId: e.id,
+      nome: e.nome || '',
+      doPortal: true
+    }))
+    .filter(x => x.cidade);
 
-  /* 2) calendário oficial (cidade+data+tipo já normalizados na carga) */
-  (S.calendario || []).forEach(x => {
-    if (!x.data) return;
-    const c = x.ciclo || cicloDaData(x.data);
-    if (String(c) !== String(ciclo)) return;
-    const tipo = ['credenciadora', 'freio', 'parafreio', 'final', 'ranking'].includes(x.tipo)
-      ? x.tipo : 'credenciadora';
-    const k = chave(x.cidade, x.data) + tipo;
-    if (vistos.has(k)) return;
-    vistos.add(k);
-    itens.push({
-      cidade: x.cidade || '', data: String(x.data).slice(0, 10), tipo,
-      feita: String(x.data) <= hoje, aberta: false, eventoId: null,
-      nome: x.subtipo || x.tipo_abccc || ''
-    });
-  });
-
-  return itens.sort((a, b) => String(a.data).localeCompare(String(b.data)));
-}
-
-function provasDoFreio(ciclo) {
-  const norm = s => String(s || '').toLowerCase().normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '').replace(/[^a-z ]/g, '').trim();
-  const itens = [];
-  /* Mesma cidade e mesma DATA = mesma prova. Antes eu também tratava datas
-     a até 3 dias como duplicata, para casar o evento cadastrado (12/11) com
-     o calendário (11/11) em Pato Branco — só que isso apagava uma prova de
-     verdade: Ijuí tem duas etapas, 22 e 23/04. Agora a tolerância é de 1 dia
-     e só vale quando o EVENTO cadastrado é quem já está na lista (ele vence
-     o calendário por ter o resultado), nunca entre duas etapas do calendário. */
-  const jaTem = (cidade, data, doPortal) => itens.some(x => {
-    if (norm(x.cidade) !== norm(cidade)) return false;
-    const dif = Math.abs(Date.parse(x.data + 'T12:00:00')
-      - Date.parse(String(data).slice(0, 10) + 'T12:00:00')) / 86400000;
-    if (dif === 0) return true;
-    /* tolerância de 1 dia apenas entre o cadastro do portal e o calendário */
-    return dif === 1 && (doPortal || x.doPortal);
-  });
-  const temResultado = new Set((S.inscricoes || []).map(i => i.eventoId));
-  const hoje = hojeISO();
-
-  /* QUAIS PROVAS ENTRAM NO MAPA
-     Antes eu deixava só tipo 'freio' e o mapa perdia justamente as provas
-     que já aconteceram (Bagé, Lagoa Vermelha e Pato Branco, cadastradas
-     como credenciadora) e as que ainda vão acontecer (Araranguá). O mapa
-     é o mapa DAS PROVAS da temporada: entra credenciadora, freio do
-     proprietário e parafreio. O que NÃO entra é final e ranking — esses
-     não são prova de etapa e continuam fora (regra do dono). */
-  const NO_MAPA = ['credenciadora', 'freio', 'parafreio'];
-
-  /* 1) prova cadastrada no portal (é a que tem resultado) */
-  (S.eventos || []).forEach(e => {
-    if (!e.dataInicio) return;
-    if (String(e.ciclo || '') !== String(ciclo)) return;
-    if (!NO_MAPA.includes(e.tipo)) return;
-    const cidade = e.cidade || e.local || '';
-    if (!cidade || jaTem(cidade, e.dataInicio, true)) return;
-    const feita = String(e.dataInicio) <= hoje;
-    itens.push({
-      cidade, uf: e.uf || '', data: String(e.dataInicio).slice(0, 10),
-      feita, aberta: feita && temResultado.has(e.id),
-      eventoId: e.id, nome: e.nome || (NOME_TIPO_PROVA[e.tipo] || 'Prova'),
-      tipo: e.tipo, doPortal: true
-    });
-  });
-
-  /* 2) calendário oficial da ABCCC */
-  (S.calendario || []).forEach(x => {
-    if (!x.data) return;
-    /* o ciclo vem da DATA (setembro a agosto), não do campo gravado: campo
-       antigo em ano civil jogava a prova para o ciclo errado */
-    const cicloDoItem = cicloDaData(x.data) || x.ciclo;
-    if (String(cicloDoItem) !== String(ciclo)) return;
-    if (!NO_MAPA.includes(x.tipo)) return;          /* final e ranking ficam fora */
-    if (!x.cidade || jaTem(x.cidade, x.data)) return;
-    itens.push({
-      cidade: x.cidade, uf: x.uf || (GEO_CIDADES[x.cidade] || {}).uf || '',
-      data: String(x.data).slice(0, 10), feita: String(x.data) < hoje,
-      aberta: false, eventoId: null,
-      nome: NOME_TIPO_PROVA[x.tipo] || 'Prova', tipo: x.tipo, doPortal: false
-    });
-  });
-
-  return itens.sort((a, b) => String(a.data).localeCompare(String(b.data)));
-}
-
-function mapaProvas(ciclo) {
-  /* mesma lista da aba Provas — uma fonte só */
-  return provasDoFreio(ciclo);
-}
-
-function mapaProvasAntigo(ciclo) {
-  const hoje = hojeISO();
-  const itens = [];
-  /* A MESMA prova aparece em duas fontes com 1 dia de diferença: o evento
-     cadastrado em 12/11 e o calendário em 11/11 (Pato Branco). Deduplicar
-     por cidade+data exata deixava as duas no mapa. A regra agora é: mesma
-     cidade e até 3 dias de distância = mesma prova; o evento cadastrado
-     vence, porque é ele que tem o resultado. */
-  const porCidade = new Map();
-  const jaTem = (cidade, data) => {
-    const lista = porCidade.get(norm(String(cidade || ''))) || [];
-    const t = Date.parse(String(data) + 'T12:00:00');
-    return lista.some(d => Math.abs(Date.parse(d + 'T12:00:00') - t) <= 3 * 86400000);
-  };
-  const marcar = (cidade, data) => {
-    const k = norm(String(cidade || ''));
-    const lista = porCidade.get(k) || [];
-    lista.push(String(data));
-    porCidade.set(k, lista);
-  };
-  const temResultado = new Set((S.inscricoes || []).map(i => i.eventoId));
-
-  /* 1) provas cadastradas no portal (podem já ter resultado) */
-  (S.eventos || []).forEach(e => {
-    if (!e.dataInicio) return;
-    if (String(e.ciclo || '') !== String(ciclo)) return;
-    if (!['credenciadora', 'final'].includes(e.tipo)) return;
-    const cidade = e.cidade || e.local || '';
-    if (!cidade) return;
-    const comResultado = temResultado.has(e.id) || e.tipo === 'final';
-    const feita = String(e.dataInicio) <= hoje;
-    if (jaTem(cidade, e.dataInicio)) return;   /* já plotada */
-    marcar(cidade, e.dataInicio);
-    itens.push({
-      cidade, uf: e.uf || '', data: e.dataInicio,
-      feita, aberta: feita && comResultado,
-      eventoId: e.id, nome: e.nome || 'Credenciadora',
-      tipo: e.tipo
-    });
-  });
-
-  /* 2) calendário oficial da ABCCC (só publica o que está por vir) */
-  (S.calendario || []).forEach(x => {
-    if (!x.data) return;
-    /* o ciclo vem da DATA (setembro a agosto), não do campo gravado: campo
-       antigo em ano civil jogava a prova para o ciclo errado */
-    const cicloDoItem = cicloDaData(x.data) || x.ciclo;
-    if (String(cicloDoItem) !== String(ciclo)) return;
-    if (jaTem(x.cidade, x.data)) return;       /* já plotada pelo evento */
-    marcar(x.cidade, x.data);
-    itens.push({
-      cidade: x.cidade || '', uf: x.uf || (GEO_CIDADES[x.cidade] || {}).uf || '',
-      data: x.data, feita: String(x.data) < hoje, aberta: false,
+  /* 2) o calendário oficial, com o ciclo vindo da DATA (setembro–agosto) */
+  const doCalendario = (S.calendario || [])
+    .filter(x => x && x.data && String(cicloDaData(x.data) || x.ciclo) === String(ciclo))
+    .map(x => ({
+      cidade: x.cidade || '',
+      data: String(x.data).slice(0, 10),
+      tipo: TIPOS_PROVA.includes(x.tipo) ? x.tipo : 'credenciadora',
       eventoId: null,
-      /* o TIPO REAL vem do calendário (credenciadora, freio, parafreio).
-         Antes tudo virava 'credenciadora' aqui também, e o mapa nomeava uma
-         final ou uma etapa de freio como se fosse credenciadora. */
-      tipo: x.tipo || 'credenciadora',
-      tipo_abccc: x.tipo_abccc || x.subtipo || '',
-      nome: x.subtipo || x.tipo_abccc || NOME_TIPO_PROVA[x.tipo] || 'Prova'
-    });
+      nome: x.subtipo || x.tipo_abccc || '',
+      doPortal: false
+    }))
+    .filter(x => x.cidade);
+
+  const mesmoLugar = (a, b) => norm(a.cidade) === norm(b.cidade)
+    && Math.abs(Date.parse(a.data + 'T12:00:00') - Date.parse(b.data + 'T12:00:00'))
+       <= JANELA_MESMA_PROVA * 86400000;
+
+  /* 3) o oficial manda: para cada prova oficial, procura a cadastrada que é
+        a mesma e aproveita só o vínculo do resultado */
+  const usados = new Set();
+  const itens = doCalendario.map(of => {
+    const par = doPortal.find((p, i) => !usados.has(i) && mesmoLugar(p, of));
+    if (par) usados.add(doPortal.indexOf(par));
+    return {
+      cidade: of.cidade, data: of.data, tipo: of.tipo,
+      nome: of.nome,
+      /* se a cadastrada tem resultado, o pino abre esse resultado */
+      eventoId: par ? par.eventoId : null,
+      doPortal: !!par
+    };
   });
 
-  return itens.sort((a, b) => String(a.data).localeCompare(String(b.data)));
+  /* 4) o que existe só no portal continua valendo (prova realizada antes de
+        a ABCCC publicar a agenda, por exemplo) */
+  doPortal.forEach((p, i) => { if (!usados.has(i)) itens.push(p); });
+
+  /* 5) situação de cada uma, pela data */
+  const temResultado = new Set((S.inscricoes || []).map(i => i.eventoId));
+  return itens.map(x => ({
+    ...x,
+    feita: x.data <= hoje,
+    aberta: !!x.eventoId && (temResultado.has(x.eventoId) || x.data <= hoje)
+  })).sort((a, b) => String(a.data).localeCompare(String(b.data)));
 }
 
+/* só as etapas que aparecem no MAPA: credenciadora, freio e parafreio.
+   Final e ranking não são prova de etapa e ficam fora do mapa. */
+function provasDoFreio(ciclo) {
+  const NO_MAPA = ['credenciadora', 'freio', 'parafreio'];
+  return provasDaTemporada(ciclo).filter(x => NO_MAPA.includes(x.tipo));
+}
 
 /* ---------------- pinos da MESMA cidade ----------------
    Duas provas na mesma cidade caíam exatamente uma sobre a outra: só a de
@@ -7661,7 +7559,7 @@ function ajustarRotulosNoMapa() {
 
 /* ---------------- tela: mapa + legenda + lista lateral ---------------- */
 function blocoMapa(ciclo) {
-  const provas = mapaProvas(ciclo);
+  const provas = provasDoFreio(ciclo);
   if (!provas.length) return '';
 
   const c = geoCx();
