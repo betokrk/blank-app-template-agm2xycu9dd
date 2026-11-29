@@ -2223,10 +2223,16 @@ a.chip:hover{text-decoration:none;border-color:var(--couro)}
   padding:10px 11px 4px;font-weight:700}
 
 /* Seletor com busca (admin): escolher 1 entre centenas sem <select> gigante */
-/* o modal .modal tem overflow:auto e cortava a lista suspensa. Com foco no
-   campo, o modal cresce e a lista fica visível inteira. */
-.modal:has(.sb-campo:focus){overflow:visible;max-height:96vh}
-@media(max-height:700px){.modal:has(.sb-campo:focus){overflow:auto}}
+/* O seletor com busca (.sb) abre uma lista suspensa que o overflow:auto do
+   modal cortava. A correção anterior desligava a rolagem do modal inteiro
+   quando QUALQUER campo do seletor recebia foco — e com isso um formulário
+   longo perdia a barra de rolagem justamente na hora de editar ("não
+   consigo colocar a barra de rolagem ali onde vou editar"). Agora só o
+   seletor escapa: o modal mantém a rolagem e a lista flutua por cima. */
+.modal{overflow-y:auto;overscroll-behavior:contain}
+.sb{position:relative}
+.sb.aberto{position:relative;z-index:3}
+.sb-lista{max-height:44vh;overflow:auto}
 
 
 .sb{position:relative}
@@ -3066,6 +3072,10 @@ function caminhoDaRota(h) {
   return '/' + caminho + (query ? '?' + query : '');
 }
 
+/* última tela desenhada: serve para saber se o render é uma troca de tela
+   ou só uma atualização de filtro (e então NÃO zerar a rolagem). */
+let ROTA_ANTERIOR = null;
+
 function navegar(destino) {
   const h = normalizarHash(destino);
   HASH_ATUAL = h;
@@ -3160,7 +3170,15 @@ function render() {
     if (nb) nb.remove();
     document.body.classList.remove('com-menu-baixo');
   }
-  window.scrollTo(0, 0);
+  /* ROLAGEM: só volta ao topo quando a pessoa MUDA DE TELA.
+     Antes todo render zerava a rolagem, e trocar a categoria/prova dentro
+     do admin (ou filtrar uma tabela) jogava a página lá em cima — ela
+     perdia o campo que estava editando. Agora, se a rota é a mesma e só os
+     parâmetros mudaram, a posição é mantida. */
+  const mesmaTela = ROTA_ANTERIOR && ROTA_ANTERIOR.aba === r.aba &&
+    ROTA_ANTERIOR.sub === r.sub && ROTA_ANTERIOR.pagina === r.pagina;
+  if (!mesmaTela) window.scrollTo(0, 0);
+  ROTA_ANTERIOR = { aba: r.aba, sub: r.sub, pagina: r.pagina };
 }
 
 /* ---------- link com href de verdade ----------
@@ -3249,7 +3267,7 @@ function rodapeHTML() {
         <h4>Privacidade</h4>
         <p>Contato de anunciante protegido. Dados pessoais mínimos. Política de correção e exclusão na área do usuário.</p>
         <p class="mini">Ciclo ${esc(S.cicloAtivo)}${dataCarga() ? ' · dados de ' + dataCarga() : ''}</p>
-        <p class="mini fraco" title="Versão do site">versão 2026-11-28 22:52 · 9dd7130</p>
+        <p class="mini fraco" title="Versão do site">versão 2026-11-28 23:12 · 6f3b4c8</p>
       </div>
     </div>
   </div></footer>`;
@@ -6649,11 +6667,11 @@ const PASSO_LEQUE = 19;     /* distância entre pinos vizinhos, em unidades */
 /* Largura aproximada de um texto do mapa, no sistema do viewBox. A fonte é
    9.5px extra-bold; 5.5px por caractere é o que mede de verdade (4.6 era
    otimista e cortava "Jaguarão" e "Balsa Nova" na borda). */
-function largTextoMapa(s) { return String(s || '').length * 5.5; }
+function largTextoMapa(s) { return String(s || '').length * 8.7; }
 
 function posicoesDosNomes(provas) {
   const largTexto = largTextoMapa;
-  const ALT = 21;                        /* duas linhas (9.5px + 7px) medem ~21, não 14 */
+  const ALT = 33;                        /* duas linhas (15px + 11px) medem ~33 */
   const CX = GEO_BOX.w, CY = GEO_BOX.h;
 
   /* uma entrada por CIDADE: cidade com duas provas não pode gerar dois nomes */
@@ -6673,7 +6691,7 @@ function posicoesDosNomes(provas) {
   /* ordem de cima para baixo: o mais visível escolhe primeiro */
   postos.sort((a, b) => (a.y - b.y) || (a.x - b.x));
 
-  const ocupados = postos.map(o => ({ x: o.x - 7, y: o.y - 7, w: 14, h: 14 }));
+  const ocupados = postos.map(o => ({ x: o.x - 9, y: o.y - 9, w: 18, h: 18 }));
   const bate = r => ocupados.some(o =>
     r.x < o.x + o.w && o.x < r.x + r.w && r.y < o.y + o.h && o.y < r.y + r.h);
   const cabeNoMapa = r => r.x >= 1 && r.x + r.w <= CX - 1 && r.y >= 1 && r.y + r.h <= CY - 1;
@@ -6684,8 +6702,8 @@ function posicoesDosNomes(provas) {
      mais longe. Gerar em vez de listar dá cobertura fina o bastante para 31
      cidades num mapa estreito sem dois nomes se encostarem. */
   const CAND = [];
-  for (const d of [10, 26, 44, 62, 80]) {            /* distância horizontal */
-    for (const dy of [-6, 14, -20, 22, -34, 36, -48, 50]) {
+  for (const d of [10, 26, 44, 62, 80, 100, 120]) {            /* distância horizontal */
+    for (const dy of [-6, 14, -20, 22, -34, 36, -48, 50, -62, 64, -78, 80]) {
       CAND.push([d, dy, 'start']);
       CAND.push([-d, dy, 'end']);
     }
@@ -6719,8 +6737,8 @@ function posicoesDosNomes(provas) {
         return (w > 0 && h > 0) ? s + w * h : s;
       }, 0);
       let melhor = null;
-      for (let dx = -150; dx <= 150; dx += 10) {
-        for (let dy = -78; dy <= 88; dy += 11) {
+      for (let dx = -170; dx <= 170; dx += 6) {
+        for (let dy = -90; dy <= 100; dy += 7) {
           for (const anc2 of ['start', 'end', 'middle']) {
             const tx2 = x + dx;
             const r = anc2 === 'start' ? { x: tx2, y: y + dy, w, h: ALT }
@@ -6816,11 +6834,17 @@ function pinoProva(p, i, nCidade, off, comRotulo, lado) {
   const ay = posi.dy + 9;
   const ayD = posi.dy + 18.5;
   const anc = posi.anc;
-  const lab = comRotulo ? `<g class="pino-lab" transform="translate(${x0},${y})">
+  /* ATENÇÃO: o CSS de .pino-lab aplica transform:scale(var(--inv)) para o
+     rótulo não crescer no zoom. Um `transform` do CSS SUBSTITUI o atributo
+     transform="" do mesmo elemento — quando o rótulo tinha o translate no
+     próprio <g class="pino-lab">, o CSS apagava o translate e TODOS os nomes
+     empilhavam no canto superior esquerdo do mapa. O translate fica no <g>
+     de fora; o scale, no de dentro. */
+  const lab = comRotulo ? `<g transform="translate(${x0},${y})"><g class="pino-lab">
         ${posi.longe ? `<line class="pino-guia" x1="0" y1="0" x2="${ax}" y2="${posi.dy + 3}" />` : ''}
         <text class="pino-rot" x="${ax}" y="${ay}" text-anchor="${anc}">${esc(comRotulo.cidade)}</text>
         <text class="pino-data" x="${ax}" y="${ayD}" text-anchor="${anc}">${esc(comRotulo.data || dd)}</text>
-      </g>` : '';
+      </g></g>` : '';
   const gPino = `<g class="${classe}${varias ? ' pino-aglomerado' : ''}" transform="translate(${x},${y})"
         tabindex="${p.aberta ? '0' : '-1'}"
         data-cidade="${esc(p.cidade)}" data-data="${esc(p.data)}"
@@ -8332,13 +8356,32 @@ function corpoSumula(evId) {
   if (!e) return vazio('Selecione uma prova.');
   /* ordem ESTÁVEL: por categoria e nome. Antes a lista vinha na ordem do
      vetor e parecia que as linhas trocavam de lugar ao salvar. */
-  const ins = S.inscricoes.filter(i => i.eventoId === evId)
+  const todasIns = S.inscricoes.filter(i => i.eventoId === evId)
     .slice()
     .sort((a, b) => {
       const ca = categoriaDe(a.categoriaId).ordem || 0, cb = categoriaDe(b.categoriaId).ordem || 0;
       if (ca !== cb) return ca - cb;
       return nomeGinete(a.gineteId).localeCompare(nomeGinete(b.gineteId), 'pt-BR');
     });
+
+  /* FILTRO POR CATEGORIA — obrigatório em prova grande.
+     A Final de 2026 tem 238 conjuntos: desenhar todos de uma vez dava 37.515
+     px de altura, 1.673 campos e a barra de rolagem virava um fio
+     impossível de acertar (foi o que ele relatou: "não consigo colocar a
+     barra de rolagem ali onde vou editar"). Mostra uma categoria por vez;
+     "Todas" continua disponível para quem quiser. */
+  const cats = [...new Set(todasIns.map(i => i.categoriaId))];
+  const catPedida = lerHash().params.cat || '';
+  /* Padrão = PRIMEIRA categoria, não "Todas": prova de 238 conjuntos abria
+     com 37 mil px de altura e a barra de rolagem virava um fio — não dava
+     para achar o campo. "Todas" continua na barra para quem quiser. */
+  const catAtual = (catPedida === 'todas') ? ''
+    : (catPedida && cats.includes(catPedida)) ? catPedida
+      : (cats.length > 1 ? cats[0] : '');
+  const ins = catAtual ? todasIns.filter(i => i.categoriaId === catAtual) : todasIns;
+  const mostraFiltro = cats.length > 1;
+  const catNome = (id) => { const c = categoriaDe(id); return (c.curto || c.nome || id); };
+  const contCat = (id) => todasIns.filter(i => i.categoriaId === id).length;
   const temA = ins.some(i => (categoriaDe(i.categoriaId).grupo || 'A') === 'A');
   const temB = ins.some(i => (categoriaDe(i.categoriaId).grupo || 'A') === 'B');
 
@@ -8377,7 +8420,7 @@ function corpoSumula(evId) {
     </div>`;
   };
 
-  const ehOficial = ins.some(i => {
+  const ehOficial = todasIns.some(i => {
     const r = S.resultados.find(x => x.inscricaoId === i.id);
     return r && r.selo === 'oficial' && r.media != null;
   });
@@ -8389,7 +8432,14 @@ function corpoSumula(evId) {
       </div>`;
   }
 
-  return `<p class="pequeno">Prova <b>${esc(e.nome)}</b> · ciclo ${esc(e.ciclo)} · ${ins.length} inscrições · ${selo(e.selo)}</p>
+  const barraCats = mostraFiltro ? `<div class="sum-cats">
+      <a class="sum-cat ${!catAtual ? 'on' : ''}" href="#/admin/sumulas?ev=${encodeURIComponent(evId)}&cat=todas">Todas <span>${todasIns.length}</span></a>
+      ${cats.map(cid => `<a class="sum-cat ${catAtual === cid ? 'on' : ''}"
+        href="#/admin/sumulas?ev=${encodeURIComponent(evId)}&cat=${encodeURIComponent(cid)}">${esc(catNome(cid))} <span>${contCat(cid)}</span></a>`).join('')}
+    </div>` : '';
+
+  return `<p class="pequeno">Prova <b>${esc(e.nome)}</b> · ciclo ${esc(e.ciclo)} · ${ins.length} de ${todasIns.length} inscrições · ${selo(e.selo)}</p>
+    ${barraCats}
     ${ehOficial ? `<div class="aviso aviso-atencao"><b>Esta prova já tem resultado oficial.</b>
       A digitação de médias aqui fica marcada como provisória e <b>não substitui</b> a média publicada pela ABCCC.
       Se a intenção é corrigir a oficial, isso é feito na importação do documento, com registro do que veio.</div>` : ''}
@@ -8694,6 +8744,11 @@ function ligarSeletorBusca(id, itens, opts) {
   };
 
   const fechar = () => { lista.hidden = true; lista.innerHTML = ''; };
+  /* com o teclado aberto ou a tela girada, a lista fixa precisa ser
+     recalculada — senão fica flutuando no lugar errado */
+  const aoRolar = () => { if (!lista.hidden) posicionar(); };
+  window.addEventListener('resize', aoRolar);
+  window.addEventListener('scroll', aoRolar, { passive: true });
   const escolher = (x) => {
     oculto.value = x.id;
     campo.value = rotulo(x);
@@ -8731,17 +8786,43 @@ function ligarSeletorBusca(id, itens, opts) {
     const folga = 12;
     const abaixo = window.innerHeight - r.bottom - folga;
     const acima = r.top - folga;
+    const abrirParaBaixo = (abaixo >= 200 || abaixo >= acima);
+    const alturaMax = Math.max(140, Math.min(300, abrirParaBaixo ? abaixo : acima));
 
-    /* abre para o lado com mais espaço e LIMITA a altura ao espaço real —
-       é isso que impede a lista de passar do fim da tela no celular */
-    if (abaixo >= 200 || abaixo >= acima) {
-      lista.style.top = 'calc(100% + 4px)';
-      lista.style.bottom = 'auto';
-      lista.style.maxHeight = Math.max(140, Math.min(300, abaixo)) + 'px';
+    /* NO CELULAR (tela estreita): a lista vira um painel FIXO na tela,
+       presa ao campo mas fora do modal. Antes ela era position:absolute
+       dentro do .modal, que tem overflow:auto — o modal recortava a lista
+       justamente quando o campo estava perto do rodapé, e não havia como
+       rolar até as opções. Sendo fixed, ela nunca é cortada. */
+    const estreito = window.innerWidth <= 560;
+    if (estreito) {
+      /* deixa 10px de cada lado, alinhada ao campo */
+      lista.style.position = 'fixed';
+      lista.style.left = '10px';
+      lista.style.right = '10px';
+      lista.style.width = 'auto';
+      lista.style.maxHeight = alturaMax + 'px';
+      if (abrirParaBaixo) {
+        lista.style.top = Math.round(r.bottom + 4) + 'px';
+        lista.style.bottom = 'auto';
+      } else {
+        lista.style.top = 'auto';
+        lista.style.bottom = Math.round(window.innerHeight - r.top + 4) + 'px';
+      }
     } else {
-      lista.style.top = 'auto';
-      lista.style.bottom = 'calc(100% + 4px)';
-      lista.style.maxHeight = Math.max(140, Math.min(300, acima)) + 'px';
+      /* desktop: continua colada ao campo (absolute), com a altura medida */
+      lista.style.position = '';
+      lista.style.left = '';
+      lista.style.right = '';
+      lista.style.width = '';
+      if (abrirParaBaixo) {
+        lista.style.top = 'calc(100% + 4px)';
+        lista.style.bottom = 'auto';
+      } else {
+        lista.style.top = 'auto';
+        lista.style.bottom = 'calc(100% + 4px)';
+      }
+      lista.style.maxHeight = alturaMax + 'px';
     }
   };
 
@@ -13300,9 +13381,37 @@ table.tabela tbody tr:nth-child(1) td:first-child{font-weight:800;color:var(--az
 .pino.futura .pino-halo{fill:rgba(127,141,166,.08)}
 /* rótulo do pino: cidade e dia, legível sem poluir */
 .pino-rot{
-  font-family:var(--sans);font-size:9.5px;font-weight:800;fill:#1d2735;
-  paint-order:stroke;stroke:#fff;stroke-width:3px;
-  stroke-linejoin:round;letter-spacing:-.02em;
+  font-family:var(--sans);font-size:15px;font-weight:800;fill:#131c27;
+  paint-order:stroke;stroke:#fff;stroke-width:3.6px;
+  stroke-linejoin:round;letter-spacing:-.03em;
+}
+/* ======== Súmulas: escolha da categoria (prova grande) ========
+   A Final de 2026 tem 238 conjuntos. Desenhar todos de uma vez dava 37.515px
+   de altura e a rolagem virava um fio: o usuário não achava o campo que
+   queria editar. Aqui ele escolhe a categoria — uma lista curta por vez. */
+.sum-cats{
+  display:flex;gap:6px;flex-wrap:wrap;margin:8px 0 12px;
+}
+.sum-cat{
+  display:inline-flex;align-items:center;gap:6px;
+  padding:8px 12px;border:1px solid var(--linha);border-radius:999px;
+  background:var(--papel);color:var(--texto-medio);
+  font-size:12px;font-weight:700;text-decoration:none;white-space:nowrap;
+  min-height:38px;
+}
+.sum-cat span{
+  font-size:10.5px;font-weight:700;color:var(--texto-fraco);
+  background:var(--papel-2);border-radius:999px;padding:1px 6px;
+  font-variant-numeric:tabular-nums;
+}
+.sum-cat.on{
+  background:var(--marinho);border-color:var(--marinho);color:#fff;
+}
+.sum-cat.on span{background:rgba(255,255,255,.18);color:#fff}
+/* a lista de notas fica alta de qualquer forma: no celular, rolagem própria
+   com altura de tela evita "perder" o fim da lista */
+@media (max-width:700px){
+  .nt-lista{max-height:none}
 }
 /* cidades com prova que caem fora do recorte do mapa (DF/SP) */
 .mapa-fora{
@@ -13322,8 +13431,8 @@ table.tabela tbody tr:nth-child(1) td:first-child{font-weight:800;color:var(--az
   fill:none;pointer-events:none;
 }
 .pino-data{
-  font-family:var(--sans);font-size:7px;font-weight:700;fill:#8b94a4;
-  paint-order:stroke;stroke:#fff;stroke-width:2.6px;
+  font-family:var(--sans);font-size:11px;font-weight:700;fill:#77808f;
+  paint-order:stroke;stroke:#fff;stroke-width:3px;
   stroke-linejoin:round;font-variant-numeric:tabular-nums;
 }
 .pino.feita.ativa .pino-rot{fill:var(--azul)}
