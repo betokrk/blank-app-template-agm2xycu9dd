@@ -3577,7 +3577,7 @@ function rodapeHTML() {
         <h4>Privacidade</h4>
         <p>Contato de anunciante protegido. Dados pessoais mínimos. Política de correção e exclusão na área do usuário.</p>
         <p class="mini">Ciclo ${esc(S.cicloAtivo)}${dataCarga() ? ' · dados de ' + dataCarga() : ''}</p>
-        <p class="mini fraco" title="Versão do site">versão 2026-11-29 20:25 · cf51805</p>
+        <p class="mini fraco" title="Versão do site">versão 2026-11-29 20:31 · 7a52f08</p>
       </div>
     </div>
   </div></footer>`;
@@ -13607,6 +13607,7 @@ function filaPedirLogin() {
           <button class="fechar" id="filaLoginX">×</button></div>
         <p class="mini fraco mt-sm">Sem entrar, a transcrição fica só neste aparelho. O login
           autoriza a gravação no servidor, que é o que aparece para todo mundo.</p>
+        <div id="filaDica" class="aviso aviso-info mini" style="display:none"></div>
         <div id="filaPrimeiro" style="display:none">
           <div class="aviso aviso-info mini">Este portal ainda não tem nenhum usuário. Crie o
             primeiro acesso agora — é ele que libera a gravação na base para todos.</div>
@@ -13628,6 +13629,15 @@ function filaPedirLogin() {
     (async () => {
       try {
         const est = await api('/primeiro-acesso');
+        /* a conta já existe: mostra a pista para o dono reconhecer o login */
+        if (est && est.dica) {
+          const d = fundo.querySelector('#filaDica');
+          if (d) {
+            d.style.display = '';
+            d.innerHTML = `O portal já tem uma conta de administrador: <b>${esc(est.dica)}</b>. `
+              + `Entre com a senha dela. Se não lembrar a senha, me avise que eu redefino.`;
+          }
+        }
         if (est && est.necessario) {
           const box = fundo.querySelector('#filaPrimeiro');
           if (box) {
