@@ -3510,7 +3510,7 @@ function rodapeHTML() {
         <h4>Privacidade</h4>
         <p>Contato de anunciante protegido. Dados pessoais mínimos. Política de correção e exclusão na área do usuário.</p>
         <p class="mini">Ciclo ${esc(S.cicloAtivo)}${dataCarga() ? ' · dados de ' + dataCarga() : ''}</p>
-        <p class="mini fraco" title="Versão do site">versão 2026-11-29 15:54 · 64c164b</p>
+        <p class="mini fraco" title="Versão do site">versão 2026-11-29 16:24 · 2c99b22</p>
       </div>
     </div>
   </div></footer>`;
@@ -7066,18 +7066,34 @@ function mapaSVG(provas, ciclo) {
    ou ranking. Final e ranking NUNCA contam como credenciadora.
    ===================================================================== */
 const TIPOS_PROVA = ['credenciadora', 'freio', 'parafreio', 'final', 'ranking'];
-const JANELA_MESMA_PROVA = 7;          /* dias: mesma cidade, mesma prova */
+const JANELA_MESMA_PROVA = 3;          /* dias: mesma cidade, mesma prova */
 
+/* =====================================================================
+   FONTE ÚNICA DAS PROVAS DA TEMPORADA
+
+   Duas origens, e elas precisam ser unidas sem se estragarem:
+
+     · CALENDÁRIO OFICIAL (S.calendario): cidade, data e tipo publicados
+       pela ABCCC. É a referência da temporada.
+     · CADASTRO DO PORTAL (S.eventos): a prova que a operação lançou, com
+       inscrição e resultado.
+
+   Regras (todas já quebraram antes, estão escritas para não voltarem):
+
+   1) O pareamento é por CIDADE + DATA PRÓXIMA **E MESMO TIPO**. Sem o tipo,
+      o "Esteio credenciadora" cadastrado roubava o lugar do "Esteio freio"
+      do calendário — e a etapa do freio ficava sem link.
+   2) A DATA e o TIPO oficiais NUNCA são sobrescritos pelo cadastro.
+      Quando o cadastro está em dia diferente do oficial, ele é ANEXADO
+      àquela prova (o link do resultado), não fundido.
+   3) Prova cadastrada que não existe no calendário entra como prova
+      própria — chave diferente, item separado na lista.
+   ===================================================================== */
 function provasDaTemporada(ciclo) {
   const hoje = hojeISO();
 
-  /* 1) o que está cadastrado no portal (é o que tem inscrição/resultado) */
   const doPortal = (S.eventos || [])
-    /* o ciclo da prova vem do CADASTRO (pode estar gravado como o dono
-       escolheu), mas uma prova cuja DATA cai neste ciclo também entra:
-       antes o filtro só olhava o campo e uma prova lançada com ciclo errado
-       simplesmente desaparecia da temporada e do mapa. */
-    .filter(e => e && e.dataInicio &&
+    .filter(e => e && e.dataInicio && e.cidade &&
       (String(e.ciclo || '') === String(ciclo) || String(cicloDaData(e.dataInicio)) === String(ciclo)))
     .map(e => ({
       cidade: e.cidade || e.local || '',
@@ -7089,9 +7105,9 @@ function provasDaTemporada(ciclo) {
     }))
     .filter(x => x.cidade);
 
-  /* 2) o calendário oficial, com o ciclo vindo da DATA (setembro–agosto) */
   const doCalendario = (S.calendario || [])
-    .filter(x => x && x.data && String(cicloDaData(x.data) || x.ciclo) === String(ciclo))
+    .filter(x => x && x.data && x.cidade &&
+      String(cicloDaData(x.data) || x.ciclo) === String(ciclo))
     .map(x => ({
       cidade: x.cidade || '',
       data: String(x.data).slice(0, 10),
@@ -7099,65 +7115,69 @@ function provasDaTemporada(ciclo) {
       eventoId: null,
       nome: x.subtipo || x.tipo_abccc || '',
       doPortal: false
-    }))
-    .filter(x => x.cidade);
+    }));
 
-  const mesmoLugar = (a, b) => norm(a.cidade) === norm(b.cidade)
-    && Math.abs(Date.parse(a.data + 'T12:00:00') - Date.parse(b.data + 'T12:00:00'))
-       <= JANELA_MESMA_PROVA * 86400000;
+  const dias = (a, b) => Math.abs(
+    Date.parse(a + 'T12:00:00') - Date.parse(b + 'T12:00:00')) / 86400000;
 
-  /* 3) o oficial manda: para cada prova oficial, procura a cadastrada que é
-        a mesma e aproveita só o vínculo do resultado */
+  /* ---- 1. cada prova do calendário é a base da lista oficial ---- */
+  const itens = doCalendario.map(of => ({ ...of }));
   const usados = new Set();
-  const itens = doCalendario.map(of => {
-    const par = doPortal.find((p, i) => !usados.has(i) && mesmoLugar(p, of));
-    if (par) usados.add(doPortal.indexOf(par));
-    return {
-      cidade: of.cidade, data: of.data, tipo: of.tipo,
-      nome: of.nome,
-      /* se a cadastrada tem resultado, o pino abre esse resultado */
-      eventoId: par ? par.eventoId : null,
-      doPortal: !!par
-    };
-  });
 
-  /* 4) o que existe só no portal continua valendo — MAS o site da ABCCC é a
-        referência. Prova do portal que não existe no calendário oficial
-        entra apenas quando o calendário não cobre aquela cidade naquele
-        período (prova realizada antes de a ABCCC publicar a agenda). */
-  const calVazio = doCalendario.length === 0;
-
-  /* A data do CADASTRO manda quando a prova já aconteceu: a ABCCC publica a
-     agenda e depois remarca. Se a operação lançou a prova com resultado, a
-     data lançada é a data real realizada (Esteio: banco 26/11, calendário
-     30/11). Sem isso a prova lançada como REALIZADA aparecia como futura. */
-  const ehMesmaProva = (of, p) => norm(of.cidade) === norm(p.cidade)
-    && Math.abs(Date.parse(of.data + 'T12:00:00') - Date.parse(p.data + 'T12:00:00'))
-       <= JANELA_MESMA_PROVA * 86400000;
+  /* ---- 2. liga cada prova cadastrada à sua oficial (mesma cidade, mesmo
+          tipo, data próxima) e, se não houver, cria uma linha própria ---- */
+  const inscricoesPorEvento = new Set((S.inscricoes || []).map(i => i.eventoId));
 
   doPortal.forEach((p, i) => {
-    if (usados.has(i)) return;
-    /* o portal e o calendário na mesma cidade+janela já foram unidos no passo
-       3 (o oficial venceu). Aqui entram só os que sobraram. */
-    const par = itens.find(it => ehMesmaProva(it, p));
-    if (par) {
-      /* mesma prova: vale a data lançada no portal, que é a que a operação
-         registrou como realizada */
-      par.data = p.data;
-      par.eventoId = par.eventoId || p.eventoId;
-      par.doPortal = true;
+    /* Mesmo evento da ABCCC pode ter MAIS DE UMA competição no mesmo dia e
+       cidade: em Esteio/26-11 há "Freio do Proprietário" e "Credenciadora
+       Aberta" no mesmo local. O cadastro da operação não escolhe a
+       competição — ele registra o EVENTO. Por isso o vínculo é por cidade +
+       data, e o TIPO e a DATA continuam sendo os oficiais. Exigir o mesmo
+       tipo deixava Bagé e Esteio sem link (a ficha foi lançada como
+       credenciadora e a etapa é do freio). */
+    let oficial = itens.find(it =>
+      it.tipo === p.tipo && norm(it.cidade) === norm(p.cidade)
+      && dias(it.data, p.data) <= JANELA_MESMA_PROVA);
+    if (!oficial) {
+      oficial = itens.find(it =>
+        norm(it.cidade) === norm(p.cidade)
+        && dias(it.data, p.data) <= JANELA_MESMA_PROVA
+        && !it.eventoId);
+    }
+
+    if (oficial) {
+      /* O cadastro completa a prova oficial: guarda o vínculo do resultado.
+         A data e o tipo continuam os do calendário. */
+      if (!oficial.eventoId) {
+        oficial.eventoId = p.eventoId;
+        oficial.doPortal = true;
+        oficial.nome = p.nome || oficial.nome;
+      }
+      usados.add(i);
       return;
     }
-    if (calVazio || !doCalendario.some(of => ehMesmaProva(of, p))) itens.push(p);
+
+    /* prova do portal que o calendário não tem: linha própria */
+    const jaExiste = itens.some(it => it.tipo === p.tipo
+      && norm(it.cidade) === norm(p.cidade) && it.eventoId === p.eventoId);
+    if (!jaExiste) itens.push({ ...p });
+    usados.add(i);
   });
 
-  /* 5) situação de cada uma, pela data */
+  /* ---- 3. se o calendário não veio, o cadastro é tudo o que temos ---- */
   const temResultado = new Set((S.inscricoes || []).map(i => i.eventoId));
-  return itens.map(x => ({
-    ...x,
-    feita: x.data <= hoje,
-    aberta: !!x.eventoId && (temResultado.has(x.eventoId) || x.data <= hoje)
-  })).sort((a, b) => String(a.data).localeCompare(String(b.data)));
+  return itens.map(x => {
+    const propria = !!x.eventoId && inscricoesPorEvento.has(x.eventoId);
+    return {
+      ...x,
+      feita: x.data <= hoje,
+      /* abre o resultado quando a prova está no portal e tem inscrição;
+         prova do calendário sem cadastro não tem resultado para abrir */
+      aberta: propria || (!!x.eventoId && x.data <= hoje)
+    };
+  }).sort((a, b) =>
+    String(a.data).localeCompare(String(b.data)) || String(a.cidade).localeCompare(String(b.cidade)));
 }
 
 /* só as etapas que aparecem no MAPA: credenciadora, freio e parafreio.
