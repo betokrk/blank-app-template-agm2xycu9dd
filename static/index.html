@@ -616,9 +616,28 @@ async function carregarDadosDoServidor() {
          (gravado offline, ou enquanto o servidor recusava) não pode ser
          engolido pela versão do banco. Em conflito de mesmo id, o do banco
          ganha, porque é o que vale para todo mundo. */
-      const mapa = new Map(pacote[col].map(x => [String(x && x.id), x]));
+      /* ID REPETIDO NO BANCO DESTRUÍA CADASTRO.
+         `ins-imp-1257` existe duas vezes com eventoId diferente (uma em
+         Pato Branco, outra em Esteio). O Map por id ficava com a ÚLTIMA e
+         a outra simplesmente desaparecia — foi assim que o Esteio ficou
+         com a inscrição apontando para outra prova e o conjunto nunca
+         entrou no ranking. Agora o primeiro registro mantém o id e os
+         repetidos recebem um id único, preservando os dois. */
+      const vistos = new Set();
+      const limpos = pacote[col].map(x => {
+        if (!x || x.id == null) return x;
+        const id = String(x.id);
+        if (!vistos.has(id)) { vistos.add(id); return x; }
+        let novo = id + '-dup';
+        let n = 2;
+        while (vistos.has(novo)) { novo = id + '-dup' + n; n++; }
+        vistos.add(novo);
+        console.warn('[dados] id repetido em ' + col + ': ' + id + ' → ' + novo);
+        return { ...x, id: novo, idOriginal: id };
+      });
+      const mapa = new Map(limpos.map(x => [String(x && x.id), x]));
       const soLocal = (S[col] || []).filter(x => x && x.id != null && !mapa.has(String(x.id)));
-      S[col] = pacote[col].concat(soLocal);
+      S[col] = limpos.concat(soLocal);
     });
       /* configuração vinda do banco: logo e menu inferior valem para todos */
       if (pacote.config && typeof pacote.config === 'object') {
@@ -1729,6 +1748,13 @@ const Motor = (() => {
       .forEach(r => {
         const ins = porId(S.inscricoes, r.inscricaoId);
         if (!ins) return;
+        /* O RESULTADO PERTENCE À INSCRIÇÃO, não ao evento.
+           Houve resultado gravado com eventoId de outra prova enquanto a
+           inscrição estava em outra (id repetido no banco). Quem manda é a
+           inscrição: sem isso o conjunto ficava fora do ranking. */
+        if (r.eventoId && ins.eventoId && String(r.eventoId) !== String(ins.eventoId)) {
+          r.eventoId = ins.eventoId;
+        }
         /* provisório que repete um resultado já publicado = mesma prova */
         const ehOficial = r.selo === 'oficial' || r.posicaoOficial != null;
         if (!ehOficial && oficiais.has(chaveAnimal(r, ins))) return;
@@ -3484,7 +3510,7 @@ function rodapeHTML() {
         <h4>Privacidade</h4>
         <p>Contato de anunciante protegido. Dados pessoais mínimos. Política de correção e exclusão na área do usuário.</p>
         <p class="mini">Ciclo ${esc(S.cicloAtivo)}${dataCarga() ? ' · dados de ' + dataCarga() : ''}</p>
-        <p class="mini fraco" title="Versão do site">versão 2026-11-29 15:41 · 2e7b1e2</p>
+        <p class="mini fraco" title="Versão do site">versão 2026-11-29 15:44 · 0cef384</p>
       </div>
     </div>
   </div></footer>`;
