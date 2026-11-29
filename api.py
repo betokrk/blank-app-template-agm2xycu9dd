@@ -348,13 +348,18 @@ def primeiro_acesso_estado():
         return jsonify(necessario=True, dica=None)
     # dica do login existente: o dono precisa reconhecer a conta para entrar.
     # Só o começo e o domínio, nunca o endereço inteiro.
+    try:
+        ult = consultar("select max(ultimo_acesso) as u from usuario", (), um=True)
+        ultimo = str(ult["u"]) if ult and ult["u"] else None
+    except Exception:
+        ultimo = None
     mail = (r["email"] or "")
     if "@" in mail:
         usuario, dominio = mail.split("@", 1)
         dica = (usuario[:2] + "*" * max(1, len(usuario) - 2) + "@" + dominio)
     else:
         dica = "***"
-    return jsonify(necessario=(not r["entraram"]), dica=dica)
+    return jsonify(necessario=(not r["entraram"]), dica=dica, ultimo_acesso=ultimo)
 
 
 @app.post("/api/primeiro-acesso")
