@@ -1698,15 +1698,58 @@ const Motor = (() => {
   }
 
   /* ---------- pontos da Tabela 4 (Art. 14) ---------- */
-  function pontosPorColocacao(posicao, totalParticipantes, concluiu) {
-    if (!concluiu) return 2;
-    if (totalParticipantes <= 2) return 12;
-    const metade = Math.ceil(totalParticipantes / 2);
-    if (posicao <= metade) return 12;
-    const depois = posicao - metade;
+  /* =====================================================================
+     PONTOS DE UMA ETAPA CREDENCIADORA — Art. 14 e Tabela 4 (regulamento 2027)
+
+     Tabela 4:
+       50% dos participantes .............. 12
+       1º colocado após os 50% ............ 10
+       2º colocado após os 50% ............  8
+       3º colocado após os 50% ............  6
+       participante concluinte ...........  4
+       participante NÃO concluinte .......  2
+
+     Incisos, que são a parte que estava faltando:
+       I   — os 50% MELHORES recebem 12; "em caso de número quebrado na
+             divisão mais um participante receberá 12" (5 participantes →
+             3 recebem 12). O § 3º diz que só contam os conjuntos que
+             INICIARAM a Andaduras, não os inscritos.
+       II  — categoria com 1 ou 2 participantes: TODOS recebem 12.
+             ESTAVA ERRADO: com 1 participante o código devolvia 8, e o
+             conjunto não se habilitava nunca (caso Paysana, Feminina do
+             Pato Branco).
+       III — concluintes de prova da REGIÃO 8 recebem 12, independente de
+             número e colocação.
+
+     Quem NÃO concluiu recebe 2 e a média é desconsiderada no ranqueamento
+     (§ 2º) — por isso o não concluinte nunca entra como 12.
+     ===================================================================== */
+  function metadeDosParticipantes(total) {
+    /* Art. 14, I: 50% dos melhores, arredondando PARA CIMA quando a divisão
+       é quebrada (5 → 3). */
+    if (total <= 0) return 0;
+    return Math.ceil(total / 2);
+  }
+
+  function pontosPorColocacao(posicao, totalParticipantes, concluiu, regiao8) {
+    /* § 1º/§ 2º: não concluinte = 2 pontos e fora do ranqueamento */
+    if (concluiu === false) return 2;
+    const total = Math.max(0, Number(totalParticipantes) || 0);
+    const pos = Math.max(1, Number(posicao) || 1);
+
+    /* Art. 14, II — 1 ou 2 participantes: todos os 12 */
+    if (total <= 2) return 12;
+    /* Art. 14, III — Região 8 */
+    if (regiao8) return 12;
+
+    const metade = metadeDosParticipantes(total);
+    if (pos <= metade) return 12;
+
+    const depois = pos - metade;          /* quantos ficaram após os 50% */
     if (depois === 1) return 10;
     if (depois === 2) return 8;
     if (depois === 3) return 6;
+    /* demais concluintes */
     return 4;
   }
 
@@ -1794,8 +1837,8 @@ const Motor = (() => {
        com 8 + 6 o conjunto tem 14 e está habilitado; com 8 só, tem 8 e
        NÃO está.
        =============================================================== */
-    const HABILITA = 12;               /* Art. 15, §1º */
-    const MAX_PONTOS = 12 * 20;        /* trava só contra dado corrompido */
+    const HABILITA = 12;               /* Art. 15, §1º: 12 pontos ACUMULADOS */
+    const MAX_PONTOS = 12 * 40;        /* trava só contra dado corrompido */
     const linhas = Object.values(grupo).map(g => {
       const brutos = g.pontosBrutos || 0;
       const pontos = Math.min(MAX_PONTOS, brutos);
@@ -3530,7 +3573,7 @@ function rodapeHTML() {
         <h4>Privacidade</h4>
         <p>Contato de anunciante protegido. Dados pessoais mínimos. Política de correção e exclusão na área do usuário.</p>
         <p class="mini">Ciclo ${esc(S.cicloAtivo)}${dataCarga() ? ' · dados de ' + dataCarga() : ''}</p>
-        <p class="mini fraco" title="Versão do site">versão 2026-11-29 16:28 · ee0bb4a</p>
+        <p class="mini fraco" title="Versão do site">versão 2026-11-29 16:39 · 9d3e504</p>
       </div>
     </div>
   </div></footer>`;
@@ -3921,7 +3964,7 @@ function pgInicio(el, r) {
         <span class="n">${num(l.melhorNota, 3)}</span>
         ${l.habilitado
           ? `<span class="selo-ok">${ic.check}Habilitado</span>`
-          : `<span class="selo pts">${num(l.pontos, 0)} pts</span>`}
+          : `<span class="selo pts">${num(l.pontos, 0)} pts · faltam ${num(l.faltaParaHabilitar, 0)}</span>`}
       </a>`).join('') : `<div class="mini fraco" style="padding:16px">Sem resultado publicado nesta categoria.</div>`}
       <a class="cc-link" href="#/rankings?ciclo=${cicloOk}&categoria=${catObj.id}">
         <span>${hcat} de ${rkCat.length} habilitados</span>
@@ -4009,7 +4052,7 @@ function pgRankings(el, r) {
       <div class="rk-nota">
         <span class="rk-valor">${num(x.melhorNota, 3)}</span>
         <span class="rk-rot">melhor nota</span>
-        <span class="selo ${x.habilitado ? 'selo-verde' : 'selo-cinza'}" style="margin-top:4px">${x.habilitado ? '12 pts · Habilitado' : num(x.pontos, 0) + ' pts'}</span>
+        <span class="selo ${x.habilitado ? 'selo-verde' : 'selo-cinza'}" style="margin-top:4px">${x.habilitado ? num(x.pontos, 0) + ' pts · Habilitado' : num(x.pontos, 0) + (x.faltaParaHabilitar ? ' · faltam ' + num(x.faltaParaHabilitar, 0) : '') + ' pts'}</span>
       </div>
     </div>`).join('')}</div>
     <p class="mini fraco mt-sm">${linhas.length} conjunto(s). Toque no nome para abrir a ficha.</p>`;
@@ -4020,9 +4063,10 @@ function pgRankings(el, r) {
     { titulo: 'Cavalo', render: x => `<a href="#/cavalo/${x.cavaloId}">${esc(nomeCavalo(x.cavaloId))}</a>` },
     { titulo: 'Provas', num: true, render: x => x.provasCount },
     { titulo: 'Melhor nota', num: true, render: x => `<b>${num(x.melhorNota, 3)}</b>` },
+    { titulo: 'Pontos', num: true, render: x => `<b>${num(x.pontos, 0)}</b>` },
     { titulo: 'Situação', render: x => x.habilitado
-        ? '<span class="selo selo-verde">12 pts · Habilitado</span>'
-        : `<span class="selo selo-cinza">${num(x.pontos, 0)} pts</span>` },
+        ? '<span class="selo selo-verde">Habilitado</span>'
+        : `<span class="selo selo-cinza">faltam ${num(x.faltaParaHabilitar, 0)}</span>` },
     { titulo: '', render: x => `<a class="btn sec sm" href="#/conjunto/${x.gineteId}/${x.cavaloId}/${x.categoriaId}?ciclo=${ciclo}">Detalhar</a>` }
   ], linhas, { classe: 'rank' })}</div>
   <div class="rk-so-cards">${cartoesRanking(linhas)}</div>`;
@@ -6160,9 +6204,11 @@ function pgConjunto(el, r) {
     .sort((a, b) => ((eventoDe(a.eventoId) || {}).dataInicio || '').localeCompare((eventoDe(b.eventoId) || {}).dataInicio || ''));
   const res = ins.map(i => ({ ins: i, res: Motor.resultadoDe(i.id) })).filter(x => x.res);
   const notas = res.map(x => x.res.media).filter(v => v != null);
-  /* pontos de habilitação: soma dos pontos das credenciadoras, com teto de 12 (Art. 15, §1º) */
-  const pontosBrutos = res.reduce((a, x) => a + (x.res.pontos || 0), 0);
-  const pontos = Math.min(12, pontosBrutos);
+  /* pontos de habilitação: SOMA dos pontos das credenciadoras do ciclo.
+     Art. 15, §1º: ao ACUMULAR 12 pontos o animal fica habilitado — 12 é a
+     meta, não um teto. Somar e parar em 12 escondia a pontuação real. */
+  const pontos = res.reduce((a, x) => a + (x.res.pontos || 0), 0);
+  const pontosBrutos = pontos;
   const melhorNota = notas.length ? Math.max(...notas) : null;
   const evolucao = res.map(x => ({ rotulo: dataBR((eventoDe(x.ins.eventoId) || {}).dataInicio).slice(0, 5), valor: x.res.media }));
 
@@ -9514,15 +9560,32 @@ function recalcularProvasPendentes() {
   if (total) { salvar(); console.log('[ranking] ' + total + ' prova(s) com classificação gerada.'); }
   return total;
 }
+/* região da prova (Art. 14, III: Região 8 vale 12 pontos a todos os
+   concluintes). O campo vem do cadastro da prova; sem ele, não é Região 8. */
+function provaRegiao(evId) {
+  const e = (S.eventos || []).find(x => x.id === evId) || {};
+  const r = e.regiao != null ? e.regiao : e.regiaoAbccc;
+  return r == null ? null : Number(r);
+}
+
 function recalcularProva(evId) {
   const ins = S.inscricoes.filter(i => i.eventoId === evId);
   let atualizados = 0, preservados = 0, criados = 0;
 
   CATEGORIAS.forEach(cat => {
-    const lista = ins.filter(i => i.categoriaId === cat.id)
+    const inscritos = ins.filter(i => i.categoriaId === cat.id);
+    const lista = inscritos
       .map(i => ({ i, media: Motor.mediaProva(i.id) }))
+      /* Quem não tem média não entrou na prova (não iniciou Andaduras) e não
+         conta no número de participantes — Art. 14, § 3º. */
       .filter(x => x.media != null);
     lista.sort((a, b) => b.media - a.media || String(a.i.id).localeCompare(String(b.i.id)));
+
+    /* Art. 14, § 3º: o número de participantes é o de conjuntos que
+       EFETIVAMENTE iniciaram a Andaduras (os que têm média). Usar o total
+       de inscritos inflava a metade dos 50% e dava 12 a quem não devia. */
+    const participantes = lista.length;
+    const regiao8 = [8, '8'].includes(provaRegiao(evId));
 
     lista.forEach((x, pos) => {
       let res = S.resultados.find(r => r.inscricaoId === x.i.id);
@@ -9543,7 +9606,10 @@ function recalcularProva(evId) {
       }
       res.media = x.media; res.total = x.media;
       res.posicao = pos + 1;
-      res.pontos = Motor.pontosPorColocacao(pos + 1, lista.length, true);
+      /* concluiu: o inscrito pode estar marcado como não concluinte (§ 2º) */
+      const concluiu = x.i.concluiu === false ? false : true;
+      res.concluiu = concluiu;
+      res.pontos = Motor.pontosPorColocacao(pos + 1, participantes, concluiu, regiao8);
       res.selo = res.selo === 'oficial' ? 'oficial' : 'provisorio';
       res.atualizadoEm = hojeISO();
       atualizados++;
@@ -13304,7 +13370,7 @@ const REGRAS_REGULAMENTO = [
   ['Seis categorias', 'Amador A, Master A, Sênior A, Amador B, Master B e Feminina (Art. 3º).', 'A idade define o enquadramento: 16–40, 41–55, 56+, 16–44, 45+ e feminina 16+ (Art. 4º).'],
   ['Média da prova', 'Soma de todas as etapas ÷ 8 nas categorias A e ÷ 6 nas B (Art. 11, I).', 'O vencedor do evento é quem obtém a maior média nas etapas funcionais.'],
   ['Teto de cada etapa', 'Andadura, Figura, VSP/Esbarradas, Mangueira 1 e Campo 1 valem até 15; Mangueira 2, Bayard/Sarmento e Campo 2 valem até 20.', 'O que se registra por etapa é a média da etapa — Freio de Ouro, Art. 49 e 50, aplicado pelo Art. 11.'],
-  ['Teto de pontos por conjunto', 'A pontuação de credenciamento para em 12 pontos por animal e categoria.', 'Art. 15, §1º: ao obter 12 o animal fica habilitado no ranking; excedente não soma.'],
+  ['Pontos de credenciamento', 'Cada etapa dá de 2 a 12 pontos conforme o Art. 14 (Tabela 4) e eles se SOMAM no ciclo, por animal e categoria.', 'Art. 15, §1º: ao acumular 12 pontos o animal fica habilitado. Doze é a meta, não um teto.'],
   ['8 etapas nas categorias A', 'Andadura, Figura, VSP e Esbarradas, Mangueira 1, Campo 1, Mangueira 2, Bayard/Sarmento, Campo 2.', 'Tabela 2 do Art. 12.'],
   ['6 etapas nas categorias B', 'Andadura, Figura, VSP e Esbarradas, Mangueira 1, Mangueira 2, Bayard/Sarmento.', 'Tabela 3 do Art. 12 + Art. 11, IV: categorias B e Feminina não têm etapa de Campo.'],
   ['VSP e Esbarradas é uma prova', 'A prova é única, não duas etapas separadas.', 'É o que fecha a conta de 8 e de 6.'],
@@ -13496,8 +13562,11 @@ function pgComoFunciona(el) {
     <div class="cf-passo">
       <div class="cf-num">3</div>
       <div class="cf-txt"><b>12 pontos habilita</b>
-        <p>O conjunto que chega a 12 pontos fica habilitado (Art. 15, §1º). O portal mostra
-          "habilitado" quando a soma alcança esse teto.</p></div>
+        <p>Os pontos de cada etapa seguem a Tabela 4 do Art. 14 e se somam no ciclo:
+          os 50% melhores levam 12, depois 10, 8 e 6, o concluinte 4 e o não concluinte 2.
+          Categoria com 1 ou 2 participantes dá 12 a todos, e prova da Região 8 também.</p>
+        <p>O conjunto que ACUMULA 12 pontos fica habilitado (Art. 15, §1º) — 12 é a meta,
+          não um teto. O portal mostra quantos pontos o conjunto tem e quanto falta.</p></div>
     </div>
     <div class="cf-passo">
       <div class="cf-num">4</div>
