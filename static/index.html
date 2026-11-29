@@ -3472,7 +3472,7 @@ function rodapeHTML() {
         <h4>Privacidade</h4>
         <p>Contato de anunciante protegido. Dados pessoais mínimos. Política de correção e exclusão na área do usuário.</p>
         <p class="mini">Ciclo ${esc(S.cicloAtivo)}${dataCarga() ? ' · dados de ' + dataCarga() : ''}</p>
-        <p class="mini fraco" title="Versão do site">versão 2026-11-29 14:51 · 483204d</p>
+        <p class="mini fraco" title="Versão do site">versão 2026-11-29 14:55 · 723f8de</p>
       </div>
     </div>
   </div></footer>`;
@@ -3613,7 +3613,7 @@ function fecharModal() { const m = $('#modalFundo'); if (m) m.remove(); }
    temporada aparece separada por tipo, e o percentual de realizadas usa
    SÓ as credenciadoras.
    ===================================================================== */
-function blocoContagem(ciclo, feitasFreio, totalFreio, pctFreio, proxima) {
+function blocoContagem(ciclo) {
   const hoje = hojeISO();
   const todos = (typeof provasDaTemporada === 'function') ? provasDaTemporada(ciclo) : [];
   if (!todos.length && !totalFreio) return '';
@@ -3628,6 +3628,12 @@ function blocoContagem(ciclo, feitasFreio, totalFreio, pctFreio, proxima) {
   const cred = porTipo.credenciadora;
   const credFeitas = cred.filter(x => x.data <= hoje).length;
   const credPct = cred.length ? Math.round(credFeitas / cred.length * 100) : 0;
+
+  /* o freio tem os seus próprios números: antes eu passava de fora os das
+     credenciadoras e a linha saía "0 de 18" dentro do freio */
+  const freio = porTipo.freio;
+  const freioFeitas = freio.filter(x => x.data <= hoje).length;
+  const proxima = freio.find(x => x.data > hoje) || null;
 
   const linha = (rot, arr, extra) => arr.length ? `<div class="ct-linha">
       <span class="ct-rot">${rot}</span>
@@ -3661,7 +3667,7 @@ function blocoContagem(ciclo, feitasFreio, totalFreio, pctFreio, proxima) {
 
     <div class="card mt">
       <h3 style="margin-bottom:10px">Composição da temporada</h3>
-      ${linha('Freio do Proprietário', porTipo.freio, `${feitasFreio} de ${totalFreio} realizadas · <a href="#/provas">ver etapas</a>`)}
+      ${linha('Freio do Proprietário', freio, `${freioFeitas} de ${freio.length} realizadas · <a href="#/provas">ver etapas</a>`)}
       ${linha('Parafreio', porTipo.parafreio, 'prova paralela, não credencia')}
       ${linha('Credenciadora', cred, 'aberta, mista e de inéditos')}
       ${linha('Final', porTipo.final, 'conta no ranking, <b>não</b> é credenciadora')}
@@ -3749,7 +3755,7 @@ function pgInicio(el, r) {
   const agenda = (S.calendario || [])
     .filter(x => String(x.ciclo) === String(cicloOk))
     /* só credenciadora de verdade: finais e ranking não contam aqui */
-    .filter(x => (x.tipo || 'credenciadora') === 'credenciadora')
+    .filter(x => (typeof ehCredenciadora === 'function' ? ehCredenciadora(x) : (x.tipo || 'credenciadora') === 'credenciadora'))
     .map(x => ({ cidade: x.cidade || '', uf: x.uf || '', data: x.data }));
   const crencTodas = [...provasCiclo.map(e => ({
       cidade: e.cidade || e.local || '', uf: e.uf || '', data: e.dataInicio
@@ -3877,7 +3883,7 @@ function pgInicio(el, r) {
   ${slotBanner('home2')}
 
   <!-- Credenciadoras: o que CONTA como credenciadora, separado do resto -->
-  ${blocoContagem(cicloOk, feitas, totalProvas, pctProvas, proximaProva)}
+  ${blocoContagem(cicloOk)}
 
   <!-- Banner: abaixo do Gráfico -->
   ${slotBanner('home3')}
@@ -7039,10 +7045,20 @@ function provasDoFreio(ciclo) {
   const norm = s => String(s || '').toLowerCase().normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '').replace(/[^a-z ]/g, '').trim();
   const itens = [];
-  const jaTem = (cidade, data) => itens.some(x =>
-    norm(x.cidade) === norm(cidade) &&
-    Math.abs(Date.parse(x.data + 'T12:00:00') - Date.parse(String(data).slice(0,10) + 'T12:00:00'))
-      <= 3 * 86400000);
+  /* Mesma cidade e mesma DATA = mesma prova. Antes eu também tratava datas
+     a até 3 dias como duplicata, para casar o evento cadastrado (12/11) com
+     o calendário (11/11) em Pato Branco — só que isso apagava uma prova de
+     verdade: Ijuí tem duas etapas, 22 e 23/04. Agora a tolerância é de 1 dia
+     e só vale quando o EVENTO cadastrado é quem já está na lista (ele vence
+     o calendário por ter o resultado), nunca entre duas etapas do calendário. */
+  const jaTem = (cidade, data, doPortal) => itens.some(x => {
+    if (norm(x.cidade) !== norm(cidade)) return false;
+    const dif = Math.abs(Date.parse(x.data + 'T12:00:00')
+      - Date.parse(String(data).slice(0, 10) + 'T12:00:00')) / 86400000;
+    if (dif === 0) return true;
+    /* tolerância de 1 dia apenas entre o cadastro do portal e o calendário */
+    return dif === 1 && (doPortal || x.doPortal);
+  });
   const temResultado = new Set((S.inscricoes || []).map(i => i.eventoId));
   const hoje = hojeISO();
 
@@ -7052,7 +7068,7 @@ function provasDoFreio(ciclo) {
     if (String(e.ciclo || '') !== String(ciclo)) return;
     if (e.tipo !== 'freio') return;
     const cidade = e.cidade || e.local || '';
-    if (!cidade || jaTem(cidade, e.dataInicio)) return;
+    if (!cidade || jaTem(cidade, e.dataInicio, true)) return;
     const feita = String(e.dataInicio) <= hoje;
     itens.push({
       cidade, uf: e.uf || '', data: String(e.dataInicio).slice(0, 10),
