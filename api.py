@@ -341,9 +341,20 @@ def primeiro_acesso_estado():
     dizia "gravada", e não entrava na base nem no ranking.
     """
     r = consultar("""select count(*) as n,
-                          count(ultimo_acesso) as entraram
+                          count(ultimo_acesso) as entraram,
+                          min(email) as email
                      from usuario""", (), um=True)
-    return jsonify(necessario=(not r or not r["entraram"]))
+    if not r or not r["n"]:
+        return jsonify(necessario=True, dica=None)
+    # dica do login existente: o dono precisa reconhecer a conta para entrar.
+    # Só o começo e o domínio, nunca o endereço inteiro.
+    mail = (r["email"] or "")
+    if "@" in mail:
+        usuario, dominio = mail.split("@", 1)
+        dica = (usuario[:2] + "*" * max(1, len(usuario) - 2) + "@" + dominio)
+    else:
+        dica = "***"
+    return jsonify(necessario=(not r["entraram"]), dica=dica)
 
 
 @app.post("/api/primeiro-acesso")
