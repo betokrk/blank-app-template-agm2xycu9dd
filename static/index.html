@@ -3573,7 +3573,7 @@ function rodapeHTML() {
         <h4>Privacidade</h4>
         <p>Contato de anunciante protegido. Dados pessoais mínimos. Política de correção e exclusão na área do usuário.</p>
         <p class="mini">Ciclo ${esc(S.cicloAtivo)}${dataCarga() ? ' · dados de ' + dataCarga() : ''}</p>
-        <p class="mini fraco" title="Versão do site">versão 2026-11-29 16:39 · 9d3e504</p>
+        <p class="mini fraco" title="Versão do site">versão 2026-11-29 16:45 · 3e38f95</p>
       </div>
     </div>
   </div></footer>`;
@@ -9542,12 +9542,25 @@ function recalcularProvasPendentes() {
   });
   if (!comMedia.size) return 0;
 
+  /* A REGRA DE PONTUAÇÃO MUDOU (Tabela 4 do Art. 14 completa em 29/11).
+     Prova recalculada com a regra antiga ficou com pontos errados gravados
+     — a Feminina do Pato Branco tinha 1 inscrito e recebeu 8, quando o
+     Art. 14, II manda 12. Por isso o recálculo também pega prova cujos
+     pontos gravados não batem com a conta de hoje, e não só a que não tem
+     resultado nenhum. */
+  const MARCA_REGRA = 'art14-t4';       /* versão da regra aplicada */
   const pendentes = (S.eventos || []).filter(e => {
     if (!e || !e.dataInicio || String(e.dataInicio) > hoje) return false;
     const ins = (S.inscricoes || []).filter(i => i.eventoId === e.id && comMedia.has(i.id));
     if (!ins.length) return false;
-    /* já tem resultado para todas as inscrições com média? então está em dia */
-    return ins.some(i => !(S.resultados || []).some(r => r.inscricaoId === i.id));
+    const resultados = S.resultados || [];
+    /* 1) falta resultado para alguma inscrição com média */
+    if (ins.some(i => !resultados.some(r => r.inscricaoId === i.id))) return true;
+    /* 2) tem resultado gerado por uma versão antiga da regra */
+    return ins.some(i => {
+      const r = resultados.find(x => x.inscricaoId === i.id);
+      return r && r.selo !== 'oficial' && r.regra !== MARCA_REGRA;
+    });
   });
 
   let total = 0;
@@ -9612,6 +9625,9 @@ function recalcularProva(evId) {
       res.pontos = Motor.pontosPorColocacao(pos + 1, participantes, concluiu, regiao8);
       res.selo = res.selo === 'oficial' ? 'oficial' : 'provisorio';
       res.atualizadoEm = hojeISO();
+      /* versão da regra usada: permite recalcular quando ela mudar e
+         impede mexer em resultado oficial publicado pela ABCCC */
+      res.regra = 'art14-t4';
       atualizados++;
     });
   });
