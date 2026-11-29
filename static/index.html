@@ -3267,7 +3267,7 @@ function rodapeHTML() {
         <h4>Privacidade</h4>
         <p>Contato de anunciante protegido. Dados pessoais mínimos. Política de correção e exclusão na área do usuário.</p>
         <p class="mini">Ciclo ${esc(S.cicloAtivo)}${dataCarga() ? ' · dados de ' + dataCarga() : ''}</p>
-        <p class="mini fraco" title="Versão do site">versão 2026-11-28 23:12 · 6f3b4c8</p>
+        <p class="mini fraco" title="Versão do site">versão 2026-11-28 23:17 · 3b64c60</p>
       </div>
     </div>
   </div></footer>`;
@@ -6791,7 +6791,12 @@ function pinosDeslocados(provas) {
     lista.forEach((p, i) => {
       /* posição no leque: -1, 0, +1 ... multiplicada pelo passo */
       const off = n === 1 ? 0 : (i - (n - 1) / 2) * PASSO_LEQUE;
-      const rot = (i === iRot) ? { cidade: p.cidade, data: datas, pos: pos.get(chave) } : null;
+      /* pos.get devolve undefined para cidade fora do recorte (Brasília/DF,
+         Santa Rita/SP): essas NÃO ganham rótulo no mapa — elas aparecem na
+         lista "Fora do mapa do Sul" abaixo. Sem esta checagem o nome era
+         desenhado fora do desenho, sobre a legenda. */
+      const pv = pos.get(chave);
+      const rot = (i === iRot && pv) ? { cidade: p.cidade, data: datas, pos: pv } : null;
       const r = pinoProva(p, i, n, off, rot, pos.get(chave));
       if (r && r.pino) {
         saida.push(r.pino);
