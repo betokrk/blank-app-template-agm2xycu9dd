@@ -3577,7 +3577,7 @@ function rodapeHTML() {
         <h4>Privacidade</h4>
         <p>Contato de anunciante protegido. Dados pessoais mínimos. Política de correção e exclusão na área do usuário.</p>
         <p class="mini">Ciclo ${esc(S.cicloAtivo)}${dataCarga() ? ' · dados de ' + dataCarga() : ''}</p>
-        <p class="mini fraco" title="Versão do site">versão 2026-11-29 20:10 · 1137394</p>
+        <p class="mini fraco" title="Versão do site">versão 2026-11-29 20:25 · cf51805</p>
       </div>
     </div>
   </div></footer>`;
@@ -13766,12 +13766,30 @@ async function filaFichasEnviar() {
 function filaFichasBloco() {
   const pend = filaFichasPendentes();
   const total = filaFichas().filter(f => f.enviadaEm).length;
-  if (!pend.length && !total) return '';
+  const logado = !!(API && API.token);
+
+  /* SEM LOGIN NÃO HÁ GRAVAÇÃO NA BASE. Este aviso aparece SEMPRE na tela de
+     ficha — e não só quando há pendência, porque era exatamente aí que ele
+     travava: sem fila, não aparecia botão de entrar e a gravação seguia
+     só no navegador, sem ninguém perceber. */
+  const sessao = logado
+    ? `<div class="aviso aviso-sucesso mini">Conectado à base como
+        <b>${esc((SESSAO && (SESSAO.nome || SESSAO.email)) || 'usuário')}</b> — o que você gravar aqui vale para todos.</div>`
+    : `<div class="aviso aviso-atencao">
+        <b>Você não está conectado à base.</b>
+        <div class="mini mt-sm">Sem entrar, a ficha é lida e fica guardada neste aparelho,
+          mas não entra no ranking de ninguém.</div>
+        <div class="linha mt-sm">
+          <button class="btn verde sm" onclick="filaFichasConectar()">Entrar para gravar na base</button>
+        </div>
+      </div>`;
+
+  if (!pend.length && !total) return sessao;
   if (!pend.length) {
-    return `<div class="aviso aviso-sucesso mini">${total} ficha(s) já enviada(s) e conferida(s) na base.</div>`;
+    return sessao + `<div class="aviso aviso-sucesso mini">${total} ficha(s) já enviada(s) e conferida(s) na base.</div>`;
   }
   const erro = pend.find(f => f.erro);
-  return `<div class="aviso ${erro ? 'aviso-erro' : 'aviso-atencao'}">
+  return sessao + `<div class="aviso ${erro ? 'aviso-erro' : 'aviso-atencao'}">
     <b>${pend.length} ficha(s) transcrita(s) fora da base.</b>
     ${erro ? `<br>O servidor recusou: ${esc(erro.erro)}` : ''}
     <div class="mini mt-sm">Enquanto não estão na base, elas não aparecem no ranking de ninguém.</div>
@@ -13800,6 +13818,18 @@ function fichasVerPendentes() {
       </div>`).join('')}</div>
     <div class="linha mt"><button class="btn verde" onclick="filaFichasEnviar()">Enviar todas para a base</button></div>
   </div>`;
+}
+
+
+/* conecta (ou cria o primeiro acesso) sem exigir que exista ficha pendente */
+async function filaFichasConectar() {
+  if (API.token) { toast('Já conectado à base.'); return true; }
+  const ok = await filaPedirLogin();
+  if (!ok) { toast('Sem login, a gravação não chega à base.', 'erro'); return false; }
+  toast('Conectado à base.');
+  if (filaFichasPendentes().length) return filaFichasEnviar();
+  render();
+  return true;
 }
 
 
