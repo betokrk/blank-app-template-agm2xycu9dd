@@ -1091,9 +1091,33 @@ function gerarBase() {
   S.jurados = (BASE_OFICIAL.jurados || []).map(j => ({ ...j }));
 
   /* calendário oficial de credenciadoras (ABCCC) */
+  /* CALENDÁRIO OFICIAL (ABCCC). O campo `tipo` da ABCCC diz o que a prova
+     é de verdade: "Credenciadora Mista", "Credenciadora Aberta",
+     "Credenciadora de Inéditos", "Freio do Proprietário" e "Parafreio".
+     Aqui ele era descartado e TODO registro virava 'credenciadora' — por
+     isso a Final e as etapas de Ranking apareciam contadas como
+     credenciadoras. O tipo original é preservado em `tipo_abccc` e
+     `tipo` recebe o tipo normalizado. */
+  const tipoCalendario = (bruto) => {
+    const s = norm(String(bruto || ''));
+    if (!s) return 'credenciadora';
+    if (s.includes('final')) return 'final';
+    if (s.includes('ranking')) return 'ranking';
+    if (s.includes('credenciadora')) return 'credenciadora';
+    /* Freio do Proprietário e Parafreio são etapas do freio, não
+       credenciadoras: não entram na contagem de credenciadoras. */
+    if (s.includes('parafreio')) return 'parafreio';
+    if (s.includes('freio')) return 'freio';
+    return 'credenciadora';
+  };
   S.calendario = (BASE_OFICIAL.calendario || []).map((c, i) => ({
     id: 'cal-' + (i + 1), cidade: c.cidade, data: c.data, dataBR: c.dataBR,
-    tipo: 'credenciadora', ciclo: c.data >= '2026-10-17' ? '2027' : '2026'
+    tipo_abccc: c.tipo || '',
+    tipo: tipoCalendario(c.tipo),
+    /* 'Parafreio' e 'Freio do Proprietário' também são provas do freio:
+       ficam marcadas para a tela poder nomear corretamente. */
+    subtipo: c.tipo || '',
+    ciclo: c.data >= '2026-10-17' ? '2027' : '2026'
   }));
 
   /* banners de demonstração — para ver onde ficam e como rotacionam */
@@ -3267,7 +3291,7 @@ function rodapeHTML() {
         <h4>Privacidade</h4>
         <p>Contato de anunciante protegido. Dados pessoais mínimos. Política de correção e exclusão na área do usuário.</p>
         <p class="mini">Ciclo ${esc(S.cicloAtivo)}${dataCarga() ? ' · dados de ' + dataCarga() : ''}</p>
-        <p class="mini fraco" title="Versão do site">versão 2026-11-29 09:17 · 6873b8b</p>
+        <p class="mini fraco" title="Versão do site">versão 2026-11-29 09:55 · bfaae07</p>
       </div>
     </div>
   </div></footer>`;
@@ -3424,8 +3448,12 @@ function pgInicio(el, r) {
   /* Base única: o calendário da ABCCC só publica o que está POR VIR, então a
      união dele com as provas que já têm resultado é o total real da temporada.
      Deduplica por cidade+data para não contar a mesma prova duas vezes. */
+  /* A barra "% de provas realizadas" conta CREDENCIADORAS. Freio do
+     Proprietário, Parafreio, Final e Ranking ficam fora — o dono pediu que
+     só credenciadora seja contada como credenciadora. */
   const calCiclo = (S.calendario || []).filter(x =>
-    String(x.ciclo || String(x.data || '').slice(0, 4)) === String(cicloOk));
+    String(x.ciclo || String(x.data || '').slice(0, 4)) === String(cicloOk))
+    .filter(x => (x.tipo || 'credenciadora') === 'credenciadora');
   const chaveProva = (o) => norm(String(o.cidade || o.local || '') + '|' + String(o.data || o.dataInicio || ''));
   const mapaProvas = new Map();
   provasCiclo.forEach(e => {
@@ -3443,6 +3471,8 @@ function pgInicio(el, r) {
   /* ---------- próximas credenciadoras ---------- */
   const agenda = (S.calendario || [])
     .filter(x => String(x.ciclo) === String(cicloOk))
+    /* só credenciadora de verdade: finais e ranking não contam aqui */
+    .filter(x => (x.tipo || 'credenciadora') === 'credenciadora')
     .map(x => ({ cidade: x.cidade || '', uf: x.uf || '', data: x.data }));
   const crencTodas = [...provasCiclo.map(e => ({
       cidade: e.cidade || e.local || '', uf: e.uf || '', data: e.dataInicio
@@ -6103,8 +6133,13 @@ function pgCredenciadoras(el, r) {
 
   /* Agenda oficial (calendário ABCCC) + provas já cadastradas no portal.
      As duas listas são o mesmo assunto para quem lê o site. */
+  /* SÓ CREDENCIADORA. O calendário traz também Freio do Proprietário,
+     Parafreio, Final e etapas de Ranking — o pedido do dono é explícito:
+     "finais e ranking não podem ser considerados provas credenciadoras".
+     Entram aqui apenas os registros cujo tipo é credenciadora. */
   const agenda = (S.calendario || [])
     .filter(x => !ciclo || String(x.ciclo) === String(ciclo))
+    .filter(x => (x.tipo || 'credenciadora') === 'credenciadora')
     .map(x => ({ ...x, fonte: 'calendario' }));
 
   const provas = (S.eventos || [])
@@ -6237,6 +6272,7 @@ function ligarBuscaCredenciadoras(ciclo, inicial) {
       .map(e => ({ id: e.id, cidade: e.cidade || e.local || '', uf: e.uf || '', data: e.dataInicio,
         dataBR: dataBR(e.dataInicio), nome: e.nome, eventoId: e.id, fonte: 'evento' }));
     const agenda = (S.calendario || []).filter(x => !ciclo || String(x.ciclo) === String(ciclo))
+      .filter(x => (x.tipo || 'credenciadora') === 'credenciadora')
       .map(x => ({ ...x, fonte: 'calendario' }));
     const vistos = new Set();
     const todos = [...provas, ...agenda]
@@ -6293,6 +6329,7 @@ function baixarAgendaICS(ciclo) {
     .map(e => ({ cidade: e.cidade || e.local || '', uf: e.uf || '', data: e.dataInicio,
       nome: e.nome, id: e.id }));
   const agenda = (S.calendario || []).filter(x => !ciclo || String(x.ciclo) === String(ciclo))
+    .filter(x => (x.tipo || 'credenciadora') === 'credenciadora')
     .filter(x => x.data)
     .map(x => ({ cidade: x.cidade || '', uf: '', data: x.data, nome: '', id: x.id }));
 
@@ -6650,7 +6687,13 @@ function mapaProvas(ciclo) {
     itens.push({
       cidade: x.cidade || '', uf: x.uf || (GEO_CIDADES[x.cidade] || {}).uf || '',
       data: x.data, feita: String(x.data) < hoje, aberta: false,
-      eventoId: null, nome: x.tipo || 'Credenciadora', tipo: 'credenciadora'
+      eventoId: null,
+      /* o TIPO REAL vem do calendário (credenciadora, freio, parafreio).
+         Antes tudo virava 'credenciadora' aqui também, e o mapa nomeava uma
+         final ou uma etapa de freio como se fosse credenciadora. */
+      tipo: x.tipo || 'credenciadora',
+      tipo_abccc: x.tipo_abccc || x.subtipo || '',
+      nome: x.subtipo || x.tipo_abccc || NOME_TIPO_PROVA[x.tipo] || 'Prova'
     });
   });
 
@@ -6668,6 +6711,16 @@ function mapaProvas(ciclo) {
    O deslocamento é em unidades do viewBox do mapa (não em pixels de tela),
    então o desenho fica certo em qualquer largura. O rótulo acompanha o pino
    e troca de lado perto da borda direita, para o texto não sair do mapa. */
+/* Nome que o mapa mostra para cada tipo de prova do calendário. O dono foi
+   explícito: final e ranking NÃO são credenciadora — cada prova tem de
+   aparecer com o seu tipo. */
+const NOME_TIPO_PROVA = {
+  credenciadora: 'Credenciadora',
+  freio: 'Freio do Proprietário',
+  parafreio: 'Parafreio',
+  final: 'Final',
+  ranking: 'Ranking'
+};
 const PASSO_LEQUE = 19;
 /* altura da caixa de uma etiqueta (uma linha, fonte 18 no viewBox) */
 const ALT_ROTULO = 23;     /* distância entre pinos vizinhos, em unidades */
@@ -6918,7 +6971,9 @@ function pinosDeslocados(provas) {
       /* o title do pino leva a(s) data(s): no mapa fica só o nome */
       const todasDatas = [...new Set(lista.map(p =>
         String(p.data).slice(8, 10) + '/' + String(p.data).slice(5, 7)))];
+      const tipos = [...new Set(lista.map(p => NOME_TIPO_PROVA[p.tipo] || 'Prova'))];
       r.pino = r.pino.replace('</title>',
+        ' · ' + tipos.join(' / ') +
         (lista.length > 1 ? ` · ${lista.length} provas: ` : ' · ') +
         todasDatas.join(' e ') + '</title>');
       /* quantas provas a cidade tem: vai no título, para o toque explicar */
@@ -12484,6 +12539,7 @@ const ICONES_MENU = {
   competidores: '<circle cx="12" cy="8" r="3.5"/><path d="M4.5 21c0-4.1 3.4-6.5 7.5-6.5s7.5 2.4 7.5 6.5"/>',
   jurados: '<circle cx="12" cy="7" r="3"/><path d="M9 21v-5l3-2 3 2v5"/><path d="M4 10l2-4M20 10l-2-4"/>',
   noticias: '<rect x="3" y="5" width="18" height="14" rx="1.5"/><path d="M7 9h6M7 13h6M7 17h4M17 9v8"/>',
+  mais: '<path d="M4 7h16M4 12h16M4 17h16"/>',
   estatisticas: '<path d="M4 19V9M10 19V5M16 19v-6M22 19H2"/><circle cx="10" cy="5" r="1.2"/>',
   'meus-cavalos': '<path d="M4 6h16v12H4z"/><path d="M8 10h8M8 14h5"/>',
   'como-funciona': '<circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 3.6 2.3c-.7.4-1.1 1-1.1 1.8v.4"/><path d="M12 17.2v.1"/>',
@@ -12499,6 +12555,7 @@ const NOMES_ICONES = {
   provas: 'Provas (calendário)', credenciadoras: 'Credenciadoras (pino)',
   cavalos: 'Cavalos', competidores: 'Competidores (pessoa)',
   jurados: 'Jurados', noticias: 'Notícias (jornal)',
+  mais: 'Mais (três linhas — abre o menu)',
   estatisticas: 'Estatísticas (barras)', 'meus-cavalos': 'Meus cavalos (ficha)',
   'como-funciona': 'Como funciona (interrogação)', busca: 'Busca (lupa)',
   telefone: 'Telefone', link: 'Link externo', generico: 'Genérico (círculo)'
@@ -12512,7 +12569,11 @@ const MENU_PADRAO = [
   { rotulo: 'Provas', icone: 'provas', destino: 'provas' },
   { rotulo: 'Cavalos', icone: 'cavalos', destino: 'cavalos' },
   { rotulo: 'Final', icone: 'final', destino: 'final' },
-  { rotulo: 'Notícias', icone: 'noticias', destino: 'noticias' }
+  /* "Mais" abre o MENU LATERAL (a gaveta), onde estão todas as funções:
+     notícias, credenciadoras, estatísticas, genealogia, classificados,
+     história, conta. Antes era um atalho para Notícias e o resto ficava
+     escondido. O destino "#mais" é tratado como ação, não como rota. */
+  { rotulo: 'Mais', icone: 'mais', destino: '#mais' }
 ];
 
 function svgIcone(chave, tam) {
@@ -12559,14 +12620,22 @@ function menuInferiorHTML(rotaAtual) {
   if (!itens.length) return '';
 
   const links = itens.map(m => {
+    const icone = `<span class="mb-ico">${svgIcone(m.icone)}</span>`;
+    const rot = `<span class="mb-rot">${esc(m.rotulo)}</span>`;
+    /* AÇÃO "Mais": abre a gaveta com todas as funções. Não é rota — se
+       fosse <a href="#mais"> o app tentaria navegar para uma tela que não
+       existe. */
+    if (String(m.destino || '') === '#mais') {
+      return `<button type="button" class="mb-item" data-abre-mais
+        aria-label="${esc(m.rotulo)}" aria-controls="gavetaMenu">${icone}${rot}</button>`;
+    }
     const externo = destinoExterno(m.destino);
     const dentro = !externo && rotuloDaRota(m.destino) === rotaAtual;
     const href = externo ? m.destino : '#/' + String(m.destino || 'inicio').replace(/^#?\/?/, '');
     const extras = externo ? ' target="_blank" rel="noopener"' : '';
     return `<a class="mb-item${dentro ? ' on' : ''}" href="${esc(href)}"${extras}
       aria-label="${esc(m.rotulo)}"${dentro ? ' aria-current="page"' : ''}>
-      <span class="mb-ico">${svgIcone(m.icone)}</span>
-      <span class="mb-rot">${esc(m.rotulo)}</span>
+      ${icone}${rot}
     </a>`;
   }).join('');
 
@@ -12589,6 +12658,15 @@ function montarMenuInferior(rota) {
       const d = document.createElement('div');
       d.innerHTML = html;
       nav.replaceWith(d.firstElementChild);
+    }
+    /* o botão "Mais" abre a gaveta; a gaveta já sabe fechar sozinha ao
+       escolher um item e no Esc */
+    const mais = nav.querySelector('[data-abre-mais]');
+    if (mais) {
+      mais.onclick = (ev) => {
+        ev.preventDefault();
+        if (typeof abrirGaveta === 'function') abrirGaveta(true);
+      };
     }
     document.body.classList.add('com-menu-baixo');
   } catch (e) { /* visualizador restrito não pode impedir a tela */ }
@@ -13920,6 +13998,11 @@ body.gaveta-aberta .btn-gaveta .trilha:nth-child(3){transform:translateY(-5.9px)
   width:26px;height:2.5px;border-radius:0 0 3px 3px;background:var(--azul);
 }
 .mb-item{position:relative}
+/* "Mais" é um <button> (ação, não rota): sem estilo de botão do navegador */
+button.mb-item{
+  border:0;background:none;padding:0;margin:0;font:inherit;color:inherit;
+  cursor:pointer;-webkit-appearance:none;appearance:none;
+}
 .mb-item:active{transform:none}
 .mb-rot{font-size:9.5px;font-weight:600;letter-spacing:0;text-transform:none}
 .mb-ico{transition:none}
