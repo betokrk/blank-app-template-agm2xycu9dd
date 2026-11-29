@@ -683,6 +683,25 @@ def dados_ler():
     return jsonify({r["chave"]: r["valor"] for r in linhas})
 
 
+@app.get("/api/estado-base")
+def estado_base():
+    """Tamanho e data de cada coleção da base — só agregado, sem dado de pessoa.
+
+    Serve para saber, de fora, se uma gravação chegou: se o atualizado_em não
+    muda depois de alguém clicar em Gravar, a requisição nunca entrou; se
+    muda, o problema é na leitura, não na escrita.
+    """
+    linhas = consultar("""select chave,
+                                 jsonb_array_length(valor) as itens,
+                                 atualizado_em
+                            from dados_app
+                        order by chave""")
+    return jsonify({r["chave"]: {
+        "itens": r["itens"],
+        "atualizado_em": r["atualizado_em"].isoformat() if r["atualizado_em"] else None
+    } for r in linhas})
+
+
 @app.put("/api/admin/dados")
 @exige(*PAPEIS_ESCRITA)
 def dados_gravar():
