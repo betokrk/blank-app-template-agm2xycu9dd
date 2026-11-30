@@ -3624,7 +3624,7 @@ function rodapeHTML() {
         <h4>Privacidade</h4>
         <p>Contato de anunciante protegido. Dados pessoais mínimos. Política de correção e exclusão na área do usuário.</p>
         <p class="mini">Ciclo ${esc(S.cicloAtivo)}${dataCarga() ? ' · dados de ' + dataCarga() : ''}</p>
-        <p class="mini fraco" title="Versão do site">versão 2026-11-29 21:32 · 8b4f80b</p>
+        <p class="mini fraco" title="Versão do site">versão 2026-11-29 21:37 · d2cb18c</p>
       </div>
     </div>
   </div></footer>`;
@@ -11350,6 +11350,7 @@ function adFicha() {
         reconhecida sozinha, pela etapa de Campo.</span>
     </div>
     ${filaFichasBloco()}
+    ${typeof recuperacaoHTML === 'function' ? recuperacaoHTML() : ''}
     <div id="fcLeitura" class="mt"></div>
     <div id="filaFichasResultado" class="mt"></div>
 
@@ -13988,6 +13989,55 @@ function diag(passo, dados) {
       origem: 'ficha', quando: new Date().toISOString(), passo
     }, dados || {})) }).catch(() => {});
   } catch (e) { /* diagnóstico nunca quebra a gravação */ }
+}
+
+
+/* =====================================================================
+   RECUPERAR O QUE FICOU SÓ NESTE APARELHO
+
+   Quando o servidor volta com menos itens do que este navegador tem, é
+   porque a gravação de outro aparelho (ou uma base velha) passou por cima.
+   Aqui a pessoa recupera com um clique: o app manda as coleções deste
+   aparelho FORÇANDO o envio completo, e o servidor funde por id.
+   ===================================================================== */
+function recuperacaoHTML() {
+  if (!apiDisponivel() || !API.token) return '';
+  const maior = [];
+  COLECOES_SINC.forEach(c => {
+    if (!Array.isArray(S[c])) return;
+    const vista = (API.colecaoVista && API.colecaoVista[c]) || 0;
+    if (S[c].length > vista) maior.push(c + ' (' + S[c].length + ' aqui, ' + vista + ' na base)');
+  });
+  if (!maior.length) return '';
+  return `<div class="aviso aviso-atencao">
+    <b>Este aparelho tem mais cadastros do que a base.</b>
+    <div class="mini mt-sm">${esc(maior.join(' · '))}</div>
+    <div class="mini mt-sm">Se foram fichas que você gravou e não aparecem,
+      dá para devolver à base agora.</div>
+    <div class="linha mt-sm">
+      <button class="btn verde sm" onclick="recuperarParaBase()">Devolver estes cadastros à base</button>
+    </div>
+  </div>`;
+}
+
+async function recuperarParaBase() {
+  const alvo = document.getElementById('filaFichasResultado');
+  const mostra = (t, tipo) => { if (alvo) alvo.innerHTML = `<div class="aviso ${tipo}">${t}</div>`; };
+  if (!API.token) { const ok = await filaPedirLogin(); if (!ok) return; }
+  mostra('Devolvendo os cadastros deste aparelho para a base…', 'aviso-info');
+  try {
+    API.forcarEnvio = true;
+    await sincronizarDados(true);
+    const pacote = await api('/dados');
+    const aqui = S.inscricoes.length, la = (pacote.inscricoes || []).length;
+    diag('recuperacao', { aqui, la, notas: S.notas.length });
+    mostra(`<b>Pronto.</b> Este aparelho tem ${aqui} inscrição(ões); a base tem ${la}.`
+      + (la >= aqui ? ' Os cadastros voltaram.' : ' A base ainda está atrás — me avise com este número.'),
+      la >= aqui ? 'aviso-sucesso' : 'aviso-erro');
+    render();
+  } catch (e) {
+    mostra('Não consegui devolver: ' + esc(e.message || e), 'aviso-erro');
+  }
 }
 
 
