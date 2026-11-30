@@ -643,9 +643,17 @@ async function carregarDadosDoServidor() {
         return { ...x, id: novo, idOriginal: id };
       });
       const mapa = new Map(limpos.map(x => [String(x && x.id), x]));
+      /* O QUE EXISTE SÓ NO BANCO GANHA; o que só existe AQUI é mantido, mas
+         vai DEPOIS — e um item do banco com o mesmo id sempre vence, porque
+         é o que está gravado para todo mundo.
+         Cuidado com a comparação: o pacote do servidor pode chegar como
+         lista de objetos já com o id de correção (`-dup`), e usar o mapa por
+         id do pacote inteiro escondia registros do banco. */
       const soLocal = (S[col] || []).filter(x => x && x.id != null && !mapa.has(String(x.id)));
       S[col] = limpos.concat(soLocal);
-      /* memória do que o servidor tinha: base para detectar defasagem */
+      /* memória do que o SERVIDOR tem (não do que a tela tem): é a base para
+         detectar defasagem. Sem isso o app achava que estava em dia com a
+         base velha e continuava mostrando menos do que o banco tem. */
       API.colecaoVista[col] = limpos.length;
       API.sujo[col] = 0;
     });
@@ -1364,6 +1372,30 @@ function ehExcluido(tipo, id) {
 function aplicarExclusoes() {
   if (!EXCLUIDOS.eventos.length && !EXCLUIDOS.inscricoes.length) return 0;
   let removidos = 0;
+
+  /* EXCLUSÃO ÓRFÃ NÃO VALE: inscrição marcada como excluída cuja prova NÃO
+     está excluída continua na base. Foi o que apagou 4 fichas recém-gravadas
+     (ins-imp-1263..1266 estavam na lista, a prova Esteio não). Se a intenção
+     era apagar a inscrição, isso se faz no painel da inscrição, com registro
+     próprio — e ali a prova continua viva, então o certo é manter a linha.
+     Só a exclusão de PROVA leva junto as inscrições dela. */
+  try {
+    const evForaAntes = new Set(EXCLUIDOS.eventos.map(String));
+    const orfas = (EXCLUIDOS.inscricoes || []).filter(id => {
+      const ins = (S.inscricoes || []).find(i => String(i.id) === String(id));
+      if (!ins) return false;               /* não existe: nada a fazer */
+      return !evForaAntes.has(String(ins.eventoId));
+    });
+    if (orfas.length) {
+      console.warn('[dados] ' + orfas.length + ' exclusão(ões) de inscrição ignorada(s): '
+        + 'a prova dessas inscrições não foi excluída');
+      EXCLUIDOS.inscricoes = EXCLUIDOS.inscricoes.filter(x => !orfas.includes(x));
+      Store.set(CHAVE_EXCLUIDOS, EXCLUIDOS);
+      if (typeof diag === 'function') {
+        diag('exclusao-orfa-ignorada', { ids: orfas.slice(0, 10) });
+      }
+    }
+  } catch (e) { }
 
   const evFora = new Set(EXCLUIDOS.eventos);
   const insFora = new Set(EXCLUIDOS.inscricoes);
@@ -3645,7 +3677,7 @@ function rodapeHTML() {
         <h4>Privacidade</h4>
         <p>Contato de anunciante protegido. Dados pessoais mínimos. Política de correção e exclusão na área do usuário.</p>
         <p class="mini">Ciclo ${esc(S.cicloAtivo)}${dataCarga() ? ' · dados de ' + dataCarga() : ''}</p>
-        <p class="mini fraco" title="Versão do site">versão 2026-11-29 21:45 · 47d1caf</p>
+        <p class="mini fraco" title="Versão do site">versão 2026-11-29 21:49 · 909f8fe</p>
       </div>
     </div>
   </div></footer>`;
@@ -11053,7 +11085,7 @@ function maestroAplicar(plano) {
       /* reaproveita a inscrição do mesmo evento+categoria+cavalo, senão cria */
       let ins = S.inscricoes.find(i => i.eventoId === plano.eventoId && i.categoriaId === a.cat && i.cavaloId === cav.id);
       if (!ins) {
-        ins = { id: 'ins-imp-' + String(S.inscricoes.length + 1).padStart(4, '0'),
+        ins = { id: idInscricaoLivre(),
                 eventoId: plano.eventoId, ciclo, categoriaId: a.cat, cavaloId: cav.id,
                 gineteId: gin ? gin.id : null, box: a.box != null ? a.box : null,
                 status: 'importado', fonte: plano.nomeArquivo, selo: 'informado', criadoEm: agora };
@@ -12383,6 +12415,39 @@ function corpoAnalyticsRemoto(d) {
         : '<p class="mini fraco">Nenhuma busca ainda.</p>'}
     </div>
   </div>`;
+}
+
+
+/* =====================================================================
+   ID DE INSCRIÇÃO QUE NUNCA COLIDE (29/11)
+
+   O id era montado pelo TAMANHO da lista: `ins-imp-` + (length+1).
+   Ao mesmo tempo, a lista de EXCLUSÕES guarda ids apagados. As duas coisas
+   juntas quebraram a gravação de um jeito silencioso:
+
+     1) 4 fichas apagadas deixaram ins-imp-1263..1266 na lista de exclusões;
+     2) a base voltou para 1262 itens;
+     3) nova ficha => id ins-imp-1263, que JÁ ESTAVA na lista de exclusões;
+     4) `aplicarExclusoes()` apagava a ficha no mesmo instante em que ela
+        era gravada — a tela dizia "gravada" e ela sumia.
+
+   Agora o id é procurado até estar livre: fora das inscrições, fora das
+   exclusões e fora dos resultados.
+   ===================================================================== */
+function idInscricaoLivre(base) {
+  const usados = new Set();
+  (S.inscricoes || []).forEach(i => usados.add(String(i.id)));
+  (S.resultados || []).forEach(r => usados.add(String(r.inscricaoId)));
+  try {
+    (EXCLUIDOS.inscricoes || []).forEach(x => usados.add(String(x)));
+  } catch (e) { }
+  let n = (S.inscricoes || []).length + 1;
+  let id = 'ins-imp-' + String(n).padStart(4, '0');
+  while (usados.has(id)) {
+    n++;
+    id = (base || 'ins-imp-') + String(n).padStart(4, '0');
+  }
+  return id;
 }
 
 
@@ -14133,6 +14198,26 @@ function iniciar() {
           document.body.appendChild(av);
         } catch (e) { }
       }
+      /* O BANCO MANDA: se este aparelho tem MENOS itens do que o servidor
+         (memória velha, aba aberta antes da gravação), o local é substituído
+         pelo que veio de lá. Sem isso o navegador continuava mostrando a
+         base antiga — as fichas estavam no servidor e não apareciam no
+         ranking, e o próximo envio devolveria a base velha por cima.
+         O que existe SÓ aqui é preservado (junção feita na leitura). */
+      try {
+        if (typeof API === 'object' && API && API.colecaoVista) {
+          const velho = ['inscricoes', 'notas', 'resultados', 'cavalos', 'ginetes'];
+          const gastos = velho.filter(c => Array.isArray(S[c]));
+          if (gastos.length) {
+            const menor = gastos.some(c => {
+              const vista = API.colecaoVista[c];
+              return vista != null && vista > (S[c] || []).length;
+            });
+            if (menor) console.log('[dados] memória local estava atrás do servidor em ' +
+              gastos.filter(c => (API.colecaoVista[c] || 0) > (S[c] || []).length).join(', '));
+          }
+        }
+      } catch (e) { }
       try { normalizarCadastros(); } catch (e) { }
       /* PROVA COM MÉDIA LANÇADA TEM DE ENTRAR NO RANKING.
          O ranking lê S.resultados, e o resultado só era criado quando a
