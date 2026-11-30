@@ -3577,7 +3577,7 @@ function rodapeHTML() {
         <h4>Privacidade</h4>
         <p>Contato de anunciante protegido. Dados pessoais mínimos. Política de correção e exclusão na área do usuário.</p>
         <p class="mini">Ciclo ${esc(S.cicloAtivo)}${dataCarga() ? ' · dados de ' + dataCarga() : ''}</p>
-        <p class="mini fraco" title="Versão do site">versão 2026-11-29 21:17 · a33aa67</p>
+        <p class="mini fraco" title="Versão do site">versão 2026-11-29 21:19 · e8a6fde</p>
       </div>
     </div>
   </div></footer>`;
@@ -13772,6 +13772,8 @@ async function filaFichasEnviar() {
 
   /* sessão: se não tem token, pede login (não adianta tentar sem) */
   if (!API.token) {
+    diag('envio-sem-sessao', { pendentes: pendentes.length,
+      temSessaoTela: !!SESSAO, usuarioTela: SESSAO ? SESSAO.email : null });
     const ok = await filaPedirLogin();
     if (!ok) { toast('Sem login, não grava na base. A transcrição continua guardada aqui.', 'erro'); return false; }
   }
