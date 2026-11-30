@@ -779,6 +779,28 @@ def _itens(v):
     return v if isinstance(v, list) else None
 
 
+@app.errorhandler(500)
+def erro_500(e):
+    """Erro interno responde JSON, nunca página HTML.
+
+    O app trata "veio página em vez de dados" como falha genérica — foi
+    assim que um defeito meu nesta rota apareceu como "o servidor devolveu
+    uma página em vez dos dados (500)" na tela do ranking. Com JSON, a
+    mensagem tem o motivo e o registro fica claro.
+    """
+    try:
+        db().rollback()
+    except Exception:
+        pass
+    return jsonify(erro="Erro interno do servidor. Nada foi gravado; "
+                        "tente de novo e, se repetir, me avise com o horário."), 500
+
+
+@app.errorhandler(400)
+def erro_400(e):
+    return jsonify(erro="Requisição inválida."), 400
+
+
 @app.put("/api/admin/dados")
 @exige(*PAPEIS_ESCRITA)
 def dados_gravar():
