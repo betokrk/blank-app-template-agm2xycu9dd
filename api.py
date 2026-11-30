@@ -841,6 +841,28 @@ def dados_gravar():
         if novos is None:
             # config/exclusoes: objeto pequeno, substitui como antes
             final = valor
+            if chave == "exclusoes" and isinstance(valor, dict):
+                # EXCLUSÃO ÓRFÃ NÃO VALE: inscrição marcada como excluída cuja
+                # prova NÃO está excluída continua na base. Foi o que apagou 4
+                # fichas recém-gravadas (ins-imp-1263..1266 na lista, prova
+                # Esteio viva). Apagar inscrição de prova viva se faz no painel
+                # da inscrição, não na lista de exclusões.
+                ev_fora = set(str(x) for x in (valor.get("eventos") or []))
+                if ev_fora:
+                    vivos = {}
+                    for linha in consultar(
+                            "select valor from dados_app where chave = 'inscricoes'", (), um=True):
+                        for i in (_itens(linha["valor"]) or []):
+                            vivos[str(i.get("id"))] = str(i.get("eventoId"))
+                    antes = len(valor.get("inscricoes") or [])
+                    valor = dict(valor)
+                    valor["inscricoes"] = [x for x in (valor.get("inscricoes") or [])
+                                           if vivos.get(str(x)) in ev_fora
+                                           or str(x) not in vivos]
+                    final = valor
+                    if antes != len(valor["inscricoes"]):
+                        print("[dados] exclusoes orfas descartadas:", antes - len(valor["inscricoes"]),
+                              flush=True)
         else:
             # MERGE por id, preservando o que não veio no pacote
             mapa = {}
