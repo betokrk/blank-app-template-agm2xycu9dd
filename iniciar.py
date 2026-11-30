@@ -76,12 +76,33 @@ def aplica_migracoes(con):
                 continue
             log(f"aplicando migração {arq}")
             sql = open(os.path.join(DB, arq), encoding="utf-8").read()
-            with con.cursor() as cur:
-                cur.execute(sql)
-                cur.execute("""
-                    insert into schema_version (versao, arquivo)
-                    values (%s,%s) on conflict (versao) do nothing""", (n, arq))
-            con.commit()
+            # UMA MIGRAÇÃO QUE FALHA NÃO PODE TRAVAR AS SEGUINTES.
+            # A 006 (recálculo de pontos) falhou aqui e o banco ficou em
+            # versao 5: a 007 e a 008 nunca rodaram, e o painel de banners
+            # continuou dando erro interno. Agora cada arquivo tem a sua
+            # transação: a que falha é registrada como pendente e o loop segue.
+            try:
+                with con.cursor() as cur:
+                    cur.execute(sql)
+                con.commit()
+            except Exception as erro_mig:
+                try:
+                    con.rollback()
+                except Exception:
+                    pass
+                log(f"migração {arq} FALHOU (segue para a próxima): {erro_mig}")
+                continue
+            try:
+                with con.cursor() as cur:
+                    cur.execute("""
+                        insert into schema_version (versao, arquivo)
+                        values (%s,%s) on conflict (versao) do nothing""", (n, arq))
+                con.commit()
+            except Exception:
+                try:
+                    con.rollback()
+                except Exception:
+                    pass
     finally:
         try:
             with con.cursor() as cur:
