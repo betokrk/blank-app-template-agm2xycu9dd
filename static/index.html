@@ -543,13 +543,18 @@ async function apiIniciar() {
     aplicarCiclosDaAPI(ciclos);
     API.categorias = await api('/categorias');
 
-    /* banners do banco substituem os de demonstração */
+    /* banners do banco substituem os de demonstração.
+       CUIDADO: antes tudo era forçado a `ativo: true`, então banner
+       DESLIGADO no painel continuava aparecendo, e o período (início/fim)
+       era ignorado. Quem manda é o cadastro. */
     const banners = await api('/banners');
     if (Array.isArray(banners) && banners.length) {
       S.banners = banners.map(b => ({
-        id: 'bn-' + b.id, titulo: b.titulo, texto: b.texto, link: b.link,
+        id: 'bn-' + b.id, dbId: b.id, titulo: b.titulo, texto: b.texto, link: b.link,
         imagem: b.imagem_url, cor: b.cor, posicao: b.posicao,
-        ativo: true, doBanco: true, impressoes: 0, cliques: 0
+        inicio: b.inicio, fim: b.fim,
+        ativo: b.ativo !== false, doBanco: true,
+        impressoes: Number(b.impressoes || 0), cliques: Number(b.cliques || 0)
       }));
     }
     await carregarConfigServidor();
@@ -3707,7 +3712,7 @@ function rodapeHTML() {
         <h4>Privacidade</h4>
         <p>Contato de anunciante protegido. Dados pessoais mínimos. Política de correção e exclusão na área do usuário.</p>
         <p class="mini">Ciclo ${esc(S.cicloAtivo)}${dataCarga() ? ' · dados de ' + dataCarga() : ''}</p>
-        <p class="mini fraco" title="Versão do site">versão 2026-11-29 22:01 · 91951ab</p>
+        <p class="mini fraco" title="Versão do site">versão 2026-11-29 22:46 · 6c96590</p>
       </div>
     </div>
   </div></footer>`;
@@ -4205,17 +4210,27 @@ function pgRankings(el, r) {
   ], linhas, { classe: 'rank' })}</div>
   <div class="rk-so-cards">${cartoesRanking(linhas)}</div>`;
 
+  /* POSIÇÃO "ENTRE LISTAS": havia banner cadastrado nela e nenhum lugar
+     que a mostrasse — por isso "não funcionava". Entra entre as categorias,
+     depois da primeira, para não empurrar o começo da lista. */
+  const comEntreListas = () => {
+    const lista = CATEGORIAS.map(k => {
+      const lst = rk.porCategoria[k.id] || [];
+      if (!lst.length) return '';
+      return { id: k.id, nome: k.nome, html: `<h3 class="mt">${esc(k.nome)} <span class="mini fraco">(${lst.length} conjuntos)</span></h3>${tabelaRanking(lst.slice(0, 12))}` };
+    }).filter(Boolean);
+    if (!lista.length) return '';
+    const b = (typeof bannerRotativo === 'function') ? bannerRotativo('listas') : '';
+    const meio = Math.min(1, lista.length - 1);
+    return lista.map((x, i) => x.html + (i === meio && b ? `<div class="banner-home">${b}</div>` : '')).join('');
+  };
+
   /* lista completa (sem busca): é o que aparece antes de digitar */
   const blocoInicial = cat
     ? (rk.porCategoria[cat] && rk.porCategoria[cat].length
         ? tabelaRanking(rk.porCategoria[cat])
         : vazio('Ainda não há resultados publicados para esta categoria.'))
-    : CATEGORIAS.map(k => {
-      const lista = rk.porCategoria[k.id] || [];
-      if (!lista.length) return '';
-      return `<h3 class="mt">${esc(k.nome)} <span class="mini fraco">(${lista.length} conjuntos)</span></h3>${tabelaRanking(lista.slice(0, 12))}
-        ${lista.length > 12 ? `<p class="mini fraco mt-sm">Exibindo os 12 primeiros. <a href="#/rankings?ciclo=${ciclo}&categoria=${k.id}">Ver a categoria completa</a>.</p>` : ''}`;
-    }).join('');
+    : comEntreListas();
 
   el.innerHTML = `
   <div class="cab-pagina">
@@ -4388,6 +4403,16 @@ function blocoAgenda() {
   </div>`;
 }
 
+/* POSIÇÃO "LATERAL": existia cadastro e nenhum lugar. No computador entra
+   na coluna ao lado do conteúdo; no celular, vira faixa entre as seções
+   (não existe coluna lateral em 390px). Sem cadastro, não aparece nada —
+   não inventa espaço comercial no meio da lista de provas. */
+function slotLateral() {
+  const b = (typeof bannerRotativo === 'function') ? bannerRotativo('lateral') : '';
+  if (!b) return '';
+  return `<aside class="banner-lateral"><div class="bl-tit">Publicidade</div>${b}</aside>`;
+}
+
 function pgProvas(el, r) {
   const ciclo = r.params.ciclo || (typeof cicloAtual === 'function' ? cicloAtual() : '2027');
   const uf = r.params.uf || '';
@@ -4438,7 +4463,8 @@ function pgProvas(el, r) {
     </div>
     ${futuras.length ? `<div class="lista-futuras">${futuras.map(cartaoFutura).join('')}</div>`
       : `<div class="card mini fraco">Nenhuma etapa a realizar nesta temporada.</div>`}
-  </section>`;
+  </section>
+  ${slotLateral()}`;
 
   const fc = $('#fCiclo'), fu = $('#fUf');
   const trocar = () => {
@@ -15661,6 +15687,13 @@ table.tabela tbody tr:nth-child(1) td:first-child{font-weight:800;color:var(--az
 .rk .quem b{font-size:13.5px;font-weight:700;color:#0d1424;letter-spacing:-.012em}
 .rk .quem span{font-size:11.5px;color:#7c8698}
 .rk .n{font-size:14px;font-weight:800;color:#0d1424}
+
+/* banner da posição Lateral: faixa no celular, coluna em tela grande */
+.banner-lateral{margin:18px 0}
+.banner-lateral .bl-tit{font-size:.68rem;letter-spacing:.12em;text-transform:uppercase;color:#8b97a8;margin-bottom:4px}
+@media (min-width:900px){
+  .banner-lateral{position:sticky;top:12px;margin:0}
+}
 
 /* conferência das etapas dentro de cada linha da leva de fichas */
 .lote-etapas{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:center;margin:6px 0 2px}
