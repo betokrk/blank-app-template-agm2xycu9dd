@@ -3712,7 +3712,7 @@ function rodapeHTML() {
         <h4>Privacidade</h4>
         <p>Contato de anunciante protegido. Dados pessoais mínimos. Política de correção e exclusão na área do usuário.</p>
         <p class="mini">Ciclo ${esc(S.cicloAtivo)}${dataCarga() ? ' · dados de ' + dataCarga() : ''}</p>
-        <p class="mini fraco" title="Versão do site">versão 2026-11-30 08:21 · 9fe0115</p>
+        <p class="mini fraco" title="Versão do site">versão 2026-11-30 08:30 · 2dad6c4</p>
       </div>
     </div>
   </div></footer>`;
@@ -11951,7 +11951,10 @@ function bannerRotativo(posicao) {
   return `<a class="banner banner-${esc(posicao)}" href="${esc(b.link || '#')}" target="_blank" rel="noopener sponsored"
     onclick="bannerClique('${esc(b.id)}')" data-banner="${esc(b.id)}">
     ${b.imagem
-      ? `<img src="${esc(b.imagem)}" alt="${esc(b.titulo || 'Publicidade')}" loading="lazy">`
+      /* SEM loading="lazy": imagem de banner no topo e em data URL não é
+         buscada em segundo plano de forma confiável — no celular ela ficava
+         em branco até rolar a tela. O banner é pequeno; carregar direto. */
+      ? `<img src="${esc(b.imagem)}" alt="${esc(b.titulo || 'Publicidade')}" decoding="async">`
       : `<span class="banner-marca" style="background:${esc(b.cor || '#1b3a5c')}">${esc((b.titulo || 'A').slice(0, 2).toUpperCase())}</span>`}
     <span class="banner-txt">
       <b>${esc(b.titulo || '')}</b>
