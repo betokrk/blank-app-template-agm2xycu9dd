@@ -691,6 +691,14 @@ function sincronizarDados(imediato) {
     }
     SALVANDO = true;
     try {
+      /* de onde veio este envio (pilha): é o que diz qual ação disparou o
+         PUT que apagou as fichas às 21:28 */
+      let origem = '';
+      try {
+        const pilha = String(new Error().stack || '').split('\n').slice(2, 6)
+          .map(l => l.trim().replace(/^at\s+/, '').split(' ')[0]).join(' < ');
+        origem = pilha;
+      } catch (e) { }
       /* ENVIA SÓ O QUE MUDOU (ou tudo, se a coleção está defasada).
          Mandar a base inteira a cada gravação era o que apagava trabalho:
          um aparelho com a base velha em memória substituía no servidor as
@@ -721,6 +729,19 @@ function sincronizarDados(imediato) {
       /* exclusões viajam junto: sem isto a prova apagada voltaria ao abrir
          o portal em outro aparelho (ou depois de limpar o navegador) */
       if (typeof EXCLUIDOS !== 'undefined') colecoes.exclusoes = EXCLUIDOS;
+      if (typeof diag === 'function') {
+        diag('envio-auto', {
+          origem,
+          colecoes: Object.keys(colecoes),
+          tamanhos: Object.keys(colecoes).reduce((a, k) => {
+            a[k] = colecoes[k].length; return a;
+          }, {}),
+          vista: API.colecaoVista,
+          memoria: COLECOES_SINC.reduce((a, k) => {
+            if (Array.isArray(S[k])) a[k] = S[k].length; return a;
+          }, {})
+        });
+      }
       await api('/admin/dados', { method: 'PUT', body: JSON.stringify({ colecoes }) });
       API.ultimoSalvo = new Date().toISOString();
       API.erroSalvar = null;
@@ -3624,7 +3645,7 @@ function rodapeHTML() {
         <h4>Privacidade</h4>
         <p>Contato de anunciante protegido. Dados pessoais mínimos. Política de correção e exclusão na área do usuário.</p>
         <p class="mini">Ciclo ${esc(S.cicloAtivo)}${dataCarga() ? ' · dados de ' + dataCarga() : ''}</p>
-        <p class="mini fraco" title="Versão do site">versão 2026-11-29 21:38 · 2be8d1a</p>
+        <p class="mini fraco" title="Versão do site">versão 2026-11-29 21:45 · 47d1caf</p>
       </div>
     </div>
   </div></footer>`;
