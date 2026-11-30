@@ -691,8 +691,11 @@ def estado_base():
     muda depois de alguém clicar em Gravar, a requisição nunca entrou; se
     muda, o problema é na leitura, não na escrita.
     """
+    # `valor` pode ser lista (coleção) ou objeto (config): conta só quando é
+    # lista, senão o jsonb_array_length estoura e a rota inteira dá 500.
     linhas = consultar("""select chave,
-                                 jsonb_array_length(valor) as itens,
+                                 case when jsonb_typeof(valor) = 'array'
+                                      then jsonb_array_length(valor) else null end as itens,
                                  atualizado_em
                             from dados_app
                         order by chave""")
