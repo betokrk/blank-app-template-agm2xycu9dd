@@ -1030,7 +1030,9 @@ JSONLD_SITE = {
             "@id": SITE + "/#organizacao",
             "name": "Freio do Proprietário",
             "url": SITE + "/",
-            "logo": SITE + "/logo-fp.png",
+            "logo": {"@type": "ImageObject", "url": SITE + "/logo-512.png",
+                     "width": 512, "height": 512, "caption": "Freio do Proprietário"},
+            "image": SITE + "/logo-512.png",
             "sameAs": ["https://www.cavalocrioulo.org.br/"]
         }
     ]
