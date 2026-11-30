@@ -3577,7 +3577,7 @@ function rodapeHTML() {
         <h4>Privacidade</h4>
         <p>Contato de anunciante protegido. Dados pessoais mínimos. Política de correção e exclusão na área do usuário.</p>
         <p class="mini">Ciclo ${esc(S.cicloAtivo)}${dataCarga() ? ' · dados de ' + dataCarga() : ''}</p>
-        <p class="mini fraco" title="Versão do site">versão 2026-11-29 21:09 · cf9b5a9</p>
+        <p class="mini fraco" title="Versão do site">versão 2026-11-29 21:16 · eac9914</p>
       </div>
     </div>
   </div></footer>`;
@@ -11019,8 +11019,20 @@ function maestroAplicar(plano) {
       /* FICHA: grava a média de cada etapa, como o lançamento manual faz.
          Reaproveita a nota daquele conjunto+etapa em vez de duplicar. */
       if (plano.modelo === 'ficha' && Array.isArray(a.notas)) {
+        /* NUNCA SOBRESCREVER NOTA OFICIAL: se a inscrição já tem média
+           publicada pela ABCCC, a ficha não toca nela. Sem esta trava, uma
+           ficha lançada por engano na Final gravou em inscrição oficial. */
+        if (ins.selo === 'oficial' || (S.resultados || []).some(r =>
+              r.inscricaoId === ins.id && r.selo === 'oficial')) {
+          plano.recusados = (plano.recusados || []).concat([{
+            cavalo: a.cavalo, motivo: 'inscrição oficial da ABCCC — a ficha não altera'
+          }]);
+          return;
+        }
         a.notas.forEach(n => {
           const ex = S.notas.find(x => x.inscricaoId === ins.id && x.etapaId === n.etapaId);
+          /* nota existente com selo oficial também não é tocada */
+          if (ex && ex.selo === 'oficial') return;
           if (ex) {
             ex.etapaMedia = true; ex.valor = n.valor; ex.teto = n.teto;
             ex.selo = 'provisorio'; ex.fonte = plano.nomeArquivo;
@@ -11259,8 +11271,16 @@ function adFicha() {
   /* Qualquer prova cadastrada pode receber ficha — o CICLO vem do cadastro
      da prova, não é escolhido aqui. Antes só apareciam as credenciadoras,
      e uma prova do Freio do Proprietário não dava para receber ficha. */
-  const provas = S.eventos.filter(e => e && e.dataInicio && e.cidade)
+  /* A FICHA VALE PARA CREDENCIADORA, NÃO PARA FINAL NEM RANKING.
+     Uma ficha lançada na Final de 2026 grava a nota na inscrição oficial
+     da final (selo oficial) e NÃO aparece no ranking de credenciadora —
+     era esse o "não grava, nada aparece". A Final e o Ranking têm notas
+     próprias, publicadas pela ABCCC; ficha é da etapa credenciadora. */
+  const provas = S.eventos.filter(e => e && e.dataInicio && e.cidade
+      && e.tipo !== 'final' && e.tipo !== 'ranking')
     .sort((a, b) => String(b.dataInicio).localeCompare(String(a.dataInicio)));
+  /* as provas que valem aparecem primeiro, já escolhidas */
+  const provasValendo = provas.filter(e => e.tipo === 'credenciadora');
 
   setTimeout(() => ligarFicha(), 0);
 
@@ -11291,9 +11311,10 @@ function adFicha() {
     <div class="grid g2 mt">
       <div class="campo"><label>Prova de destino</label>
         <select id="fcEvento" onchange="fichaTrocaProva()">
-          ${provas.length ? provas.map(e => `<option value="${e.id}">${esc(e.nome)} — ciclo ${esc(e.ciclo)}</option>`).join('') : ''}
+          ${provas.length ? provas.map(e => `<option value="${e.id}" ${provasValendo.length && e.id === provasValendo[0].id ? 'selected' : ''}>${esc(e.nome)} — ${esc(e.tipo)} · ciclo ${esc(e.ciclo)}</option>`).join('') : ''}
           <option value="__nova">➕ Cadastrar uma prova nova…</option>
-        </select></div>
+        </select>
+        <span class="mini fraco">A ficha é da etapa <b>credenciadora</b>. Final e Ranking não recebem ficha.</span></div>
       <div class="campo"><label>Categoria</label>
         <select id="fcCat">${CATEGORIAS.map(c => `<option value="${c.id}">${esc(c.nome)} (grupo ${c.grupo})</option>`).join('')}</select></div>
     </div>
@@ -13410,6 +13431,13 @@ function fichasGravarLote() {
     dadosProva = { nome, cidade, uf, data, ciclo };
   }
 
+  /* FICHA É DE ETAPA CREDENCIADORA. Em Final ou Ranking a nota é da ABCCC
+     e não entra no ranking de credenciadora — gravar ali não "aparece". */
+  if (ev && (ev.tipo === 'final' || ev.tipo === 'ranking')) {
+    toast('Esta prova é ' + (ev.tipo === 'final' ? 'uma Final' : 'o Ranking oficial')
+      + ': a ficha não entra. Escolha uma etapa credenciadora.', 'erro');
+    return;
+  }
   const boas = FICHAS_LOTE.filter(l => l.status === 'ok' && l.media != null && l.cavalo.trim() && l.ginete.trim());
   if (!boas.length) { toast('Nenhuma ficha pronta para gravar.', 'erro'); return; }
 
