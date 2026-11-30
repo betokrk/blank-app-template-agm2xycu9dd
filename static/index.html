@@ -773,7 +773,20 @@ function sincronizarDados(imediato) {
     FILA_SALVAR = setTimeout(async () => {
       try { await enviar(); resolve(true); }
       catch (e) {
-        if (typeof toast === 'function') toast('Não consegui gravar no servidor: ' + e.message + '. Toque em Salvar de novo.', 'erro');
+        /* AVISO DE GRAVAÇÃO EM SEGUNDO PLANO NÃO PODE INVADIR A TELA.
+           Este envio é do `salvar()` automático (recálculo, preferência,
+           exclusão), não de uma ação da pessoa. Um erro dele aparecia como
+           tarja vermelha em cima do ranking, em toda página, e a pessoa
+           achava que tinha perdido o que fez — quando o dado estava salvo
+           no aparelho. Agora: erro de AUTENTICAÇÃO (401/403) é silencioso
+           (o app já mostra "não conectado à base" na tela certa), e os
+           demais só aparecem se a pessoa estiver numa ação que grava. */
+        const status = e && e.status;
+        const silencioso = status === 401 || status === 403;
+        if (!silencioso && typeof toast === 'function') {
+          toast('Não gravei na base (' + (e.message || 'falha') + '). O dado está salvo neste aparelho; '
+            + 'entre na base para valer em todos.', 'erro');
+        }
         resolve(false);
       }
     }, 700);
@@ -3677,7 +3690,7 @@ function rodapeHTML() {
         <h4>Privacidade</h4>
         <p>Contato de anunciante protegido. Dados pessoais mínimos. Política de correção e exclusão na área do usuário.</p>
         <p class="mini">Ciclo ${esc(S.cicloAtivo)}${dataCarga() ? ' · dados de ' + dataCarga() : ''}</p>
-        <p class="mini fraco" title="Versão do site">versão 2026-11-29 21:49 · 909f8fe</p>
+        <p class="mini fraco" title="Versão do site">versão 2026-11-29 21:56 · b78f3fe</p>
       </div>
     </div>
   </div></footer>`;
