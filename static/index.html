@@ -3718,7 +3718,7 @@ function rodapeHTML() {
         <h4>Privacidade</h4>
         <p>Contato de anunciante protegido. Dados pessoais mínimos. Política de correção e exclusão na área do usuário.</p>
         <p class="mini">Ciclo ${esc(S.cicloAtivo)}${dataCarga() ? ' · dados de ' + dataCarga() : ''}</p>
-        <p class="mini fraco" title="Versão do site">versão 2026-11-30 12:37 · cf2352f</p>
+        <p class="mini fraco" title="Versão do site">versão 2026-11-30 13:10 · d62106d</p>
       </div>
     </div>
   </div></footer>`;
@@ -4249,17 +4249,6 @@ function pgRankings(el, r) {
       <a class="chip ${!cat ? 'on' : ''}" href="#/rankings?ciclo=${ciclo}">Todas as categorias</a>
       ${CATEGORIAS.map(x => `<a class="chip ${cat === x.id ? 'on' : ''}" href="#/rankings?ciclo=${ciclo}&categoria=${x.id}">${esc(x.nome)}</a>`).join('')}
     </div>
-    <div class="linha entre">
-      <div class="linha" style="gap:6px">
-        <a class="chip ${vista !== 'oficial' ? 'on' : ''}" href="#/rankings?ciclo=${ciclo}${cat ? '&categoria=' + cat : ''}">Calculado pelo portal</a>
-        <a class="chip ${vista === 'oficial' ? 'on' : ''}" href="#/rankings?ciclo=${ciclo}${cat ? '&categoria=' + cat : ''}&vista=oficial">Oficial importado</a>
-      </div>
-      <div class="linha" style="gap:6px">
-        <button class="btn sec sm" onclick="exportarCSVRanking('${ciclo}','${cat}','${vista}')">Exportar CSV</button>
-        <button class="btn sec sm" onclick="window.print()">Imprimir / PDF</button>
-      </div>
-    </div>
-
     ${c && c.status !== 'publicado' ? `<div class="aviso aviso-atencao mt-sm">Este ciclo está em <b>rascunho</b> (${esc(c.doc)}). Números não devem ser divulgados como oficiais.</div>` : ''}
 
     <div class="mt-sm mb">
@@ -5825,49 +5814,60 @@ function pgCavalo(el, r) {
 /* ---------------- JURADOS ---------------- */
 function pgJurados(el, r) {
   const q = norm(r.params.q || '');
-  const lista = S.jurados.filter(j => !q || norm(j.nome).includes(q)
-    || norm(j.cidade).includes(q) || norm(j.categoriaRotulo || '').includes(q)
-    || norm(j.uf || '').includes(q));
+  const cicloFiltro = r.params.ciclo || '';
+
+  /* Julgamento REALIZADO = a prova em que o jurado aparece na dupla tem
+     nota lançada. Sem nota, é designação: não entra. Assim a aba é de quem
+     já julgou, e não a relação de jurados da ABCCC. */
+  const julgadas = (juradoId) => Motor.provasDoJurado(juradoId)
+    .filter(p => p.media != null)
+    .filter(p => !cicloFiltro || p.ciclo === cicloFiltro);
+
+  const lista = S.jurados.map(j => {
+    const provas = julgadas(j.id);
+    const e = Motor.estatisticasJurado(j.id);
+    return { j, provas, n: provas.length, media: e.media };
+  }).filter(x => x.n > 0);
+
+  const filtrada = lista
+    .filter(x => !q || norm(x.j.nome).includes(q) || norm(x.j.cidade).includes(q))
+    .sort((a, b) => b.n - a.n || a.j.nome.localeCompare(b.j.nome));
+
+  /* ciclos que têm ao menos um jurado com prova julgada */
+  const ciclos = S.ciclos.filter(c => S.jurados.some(j =>
+    Motor.provasDoJurado(j.id).some(p => p.media != null && p.ciclo === c.id)));
+
   el.innerHTML = `
   <div class="cab-pagina"><div class="ol">Início / Jurados</div><h1>Jurados</h1>
-  <p>Cada prova é julgada por uma dupla de dois jurados. O que se apura é a <b>média que essa dupla produziu</b> — a súmula não separa a nota de cada um.</p></div>
-  <div class="card">${campoBusca('bJur', r.params.q || '', 'Nome, cidade ou categoria…')}</div>
-  <div class="grid g3 mt">
-    ${lista.map(j => {
-      const e = Motor.estatisticasJurado(j.id);
+  <p>Aparecem apenas os jurados com <b>julgamento realizado</b> no ciclo escolhido. Cada prova é julgada por uma dupla e a nota apurada é a <b>média que a dupla produziu</b> — a súmula não separa a nota de cada um.</p></div>
+
+  <div class="card">
+    <div class="chips mb">
+      <a class="chip ${!cicloFiltro ? 'on' : ''}" href="#/jurados">Todos os ciclos</a>
+      ${ciclos.map(c => `<a class="chip ${cicloFiltro === c.id ? 'on' : ''}" href="#/jurados?ciclo=${c.id}">${esc(c.nome || c.id)}</a>`).join('')}
+    </div>
+    ${campoBusca('bJur', r.params.q || '', 'Nome ou cidade…')}
+  </div>
+
+  ${filtrada.length ? `<div class="grid g3 mt">
+    ${filtrada.map(x => {
+      const j = x.j;
       const local = [j.cidade, j.uf].filter(Boolean).join('/');
-      return `<a class="cartao-neg" href="#/jurado/${j.id}" style="display:block;color:inherit">
+      return `<a class="cartao-neg" href="#/jurado/${j.id}${cicloFiltro ? '?ciclo=' + cicloFiltro : ''}" style="display:block;color:inherit">
         <div class="linha" style="align-items:flex-start">${avatar(j.nome, 38)}
           <div style="min-width:0"><h4 style="margin:0">${esc(j.nome)}</h4>
-          <div class="mini fraco">${esc(local)}${j.categoriaRotulo ? ' · ' + esc(j.categoriaRotulo) : ''}</div></div></div>
+          <div class="mini fraco">${esc(local) || '—'}</div></div></div>
         <div class="linha mt-sm" style="gap:12px;flex-wrap:wrap">
-          ${j.apto
-            ? `<span class="selo selo-azul" title="A ABCCC marca este jurado como apto a julgar no ciclo">Apto no ciclo</span>`
-            : `<span class="selo selo-cinza" title="A ABCCC não marca este jurado como apto no ciclo">Fora do ciclo</span>`}
-          <span class="pequeno"><b>${e.provas}</b> provas</span>
-          <span class="pequeno"><b>${e.media != null ? num(e.media, 3) : '—'}</b> média</span>
+          <span class="selo selo-azul">${x.n} ${x.n === 1 ? 'prova julgada' : 'provas julgadas'}</span>
+          ${x.media != null ? `<span class="pequeno"><b>${num(x.media, 3)}</b> média da dupla</span>` : ''}
         </div>
       </a>`;
     }).join('')}
-  </div>
-  <div class="card mt">
-    <h2>Média por jurado</h2>
-    <p class="mini fraco" style="margin-top:-6px">Média das provas que cada um julgou em dupla. Não mede mérito do jurado: mede a nota que a dupla deu ao conjunto de animais daquela prova.</p>
-    ${tabela([
-      { titulo: 'Jurado', render: j => `<a href="#/jurado/${j.id}"><b>${esc(j.nome)}</b></a>` },
-      { titulo: 'Categoria', render: j => `<span class="mini">${esc(j.categoriaRotulo || '—')}</span>` },
-      { titulo: 'Cidade', render: j => `<span class="mini">${esc([j.cidade, j.uf].filter(Boolean).join('/') || '—')}</span>` },
-      { titulo: 'Provas', num: true, render: j => Motor.estatisticasJurado(j.id).provas },
-      { titulo: 'Média geral', num: true, render: j => { const e = Motor.estatisticasJurado(j.id); return e.media != null ? `<b>${num(e.media, 3)}</b>` : '—'; } },
-      { titulo: 'Fase inicial', num: true, render: j => { const e = Motor.estatisticasJurado(j.id); return e.mediaInicial != null ? num(e.mediaInicial, 3) : '—'; } },
-      { titulo: 'Fase final', num: true, render: j => { const e = Motor.estatisticasJurado(j.id); return e.mediaFinal != null ? num(e.mediaFinal, 3) : '—'; } },
-      { titulo: 'Desvio', num: true, render: j => { const e = Motor.estatisticasJurado(j.id); return e.desvio != null ? num(e.desvio, 2) : '—'; } },
-      { titulo: '', render: j => `<a class="btn sec sm" href="#/jurado/${j.id}">Ver provas</a>` }
-    ], lista)}
-    <div class="fonte-linha">${selo('derivado')} média das provas julgadas · cada prova é da sua dupla, não deste jurado isoladamente.</div>
-  </div>`;
+  </div>` : `<div class="card mt">${vazio(cicloFiltro
+      ? 'Nenhum jurado com julgamento realizado neste ciclo.'
+      : 'Nenhum jurado com julgamento realizado ainda.')}</div>`}`;
   const b = $('#bJur');
-  b.onkeydown = (e) => { if (e.key === 'Enter') navegar('#/jurados?q=' + encodeURIComponent(b.value.trim())); };
+  b.onkeydown = (e) => { if (e.key === 'Enter') navegar('#/jurados?q=' + encodeURIComponent(b.value.trim()) + (cicloFiltro ? '&ciclo=' + cicloFiltro : '')); };
 }
 
 function pgJurado(el, r) {
