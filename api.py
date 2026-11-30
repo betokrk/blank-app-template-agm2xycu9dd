@@ -748,28 +748,88 @@ def estado_base():
     } for r in linhas})
 
 
+def _itens(v):
+    return v if isinstance(v, list) else None
+
+
 @app.put("/api/admin/dados")
 @exige(*PAPEIS_ESCRITA)
 def dados_gravar():
-    """Grava o pacote de cadastros. Uma linha por coleção, para não reescrever
-    o mundo a cada nota lançada."""
+    """Grava o pacote de cadastros por MERGE, nunca por substituição.
+
+    O APP ENVIAVA A BASE INTEIRA e o servidor trocava a coleção inteira pelo
+    que chegou. Bastava um aparelho com a base velha em memória (aba aberta
+    antes da gravação, ou cache local) mandar um PUT para as fichas
+    recém-gravadas DESAPARECEREM: aconteceu em 29/11 às 21:28 — 6 fichas
+    gravadas e apagadas por um envio com 1262 inscrições, contra 1266 que
+    havia no banco.
+
+    Agora cada coleção é fundida por id:
+      * o que chega é acrescentado ou atualizado;
+      * o que já está no banco e NÃO veio no pacote é mantido;
+      * exclusão precisa chegar explícita em `exclusoes` (o app manda).
+    Assim nenhum envio parcial apaga o trabalho de outro aparelho.
+    """
     d = request.get_json(silent=True) or {}
     colecoes = d.get("colecoes") or {}
     if not isinstance(colecoes, dict):
         return jsonify(erro="Formato inválido."), 400
 
+    exclusoes = d.get("exclusoes") or {}
+    apagados = {}
+    for tipo, ids in (exclusoes.items() if isinstance(exclusoes, dict) else []):
+        if isinstance(ids, list):
+            apagados[tipo] = set(str(i) for i in ids)
+
     gravadas = 0
+    somados = 0
     for chave, valor in colecoes.items():
         if not re.fullmatch(r"[a-z_]{3,30}", str(chave)):
             continue
+        novos = _itens(valor)
+        atual = consultar("select valor from dados_app where chave = %s", (chave,), um=True)
+        antigo = atual["valor"] if atual else None
+
+        if novos is None:
+            # config/exclusoes: objeto pequeno, substitui como antes
+            final = valor
+        else:
+            # MERGE por id, preservando o que não veio no pacote
+            mapa = {}
+            ordem = []
+            for item in (_itens(antigo) or []):
+                if item and item.get("id") is not None:
+                    k = str(item["id"])
+                    if k not in mapa:
+                        ordem.append(k)
+                    mapa[k] = item
+            removidos = apagados.get(chave, set())
+            for k in list(mapa.keys()):
+                if k in removidos:
+                    mapa.pop(k)
+                    if k in ordem:
+                        ordem.remove(k)
+            for item in novos:
+                if not item or item.get("id") is None:
+                    continue
+                k = str(item["id"])
+                if k in removidos:
+                    continue
+                if k not in mapa:
+                    ordem.append(k)
+                    somados += 1
+                mapa[k] = item
+            final = [mapa[k] for k in ordem if k in mapa]
+
         executar("""
             insert into dados_app (chave, valor, atualizado_em)
             values (%s, %s, now())
-            on conflict (chave) do update set valor = excluded.valor, atualizado_em = now()""",
-            (chave, json.dumps(valor, default=str)))
+            on conflict (chave) do update
+               set valor = excluded.valor, atualizado_em = now()""",
+            (chave, json.dumps(final, ensure_ascii=False, default=str)))
         gravadas += 1
     db().commit()
-    return jsonify(ok=True, colecoes=gravadas)
+    return jsonify(ok=True, colecoes=gravadas, acrescentados=somados)
 
 
 # --------------------------------------------------------------------- estático

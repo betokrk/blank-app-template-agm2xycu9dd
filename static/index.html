@@ -480,6 +480,13 @@ function paginador(pg, rota, chave) {
 const API = {
   base: (location.protocol === 'file:') ? null : '/api',
   token: null,
+  /* quantos itens cada coleção tinha quando foi lida do servidor: serve
+     para saber se a memória deste aparelho está defasada em relação ao
+     banco (e então NÃO mandá-la, para não apagar o que outro gravou) */
+  colecaoVista: {},
+  /* coleções alteradas neste aparelho desde o último envio aceito */
+  sujo: {},
+  forcarEnvio: false,
   ligada: false,
   pronto: false,
   erro: null
@@ -638,6 +645,9 @@ async function carregarDadosDoServidor() {
       const mapa = new Map(limpos.map(x => [String(x && x.id), x]));
       const soLocal = (S[col] || []).filter(x => x && x.id != null && !mapa.has(String(x.id)));
       S[col] = limpos.concat(soLocal);
+      /* memória do que o servidor tinha: base para detectar defasagem */
+      API.colecaoVista[col] = limpos.length;
+      API.sujo[col] = 0;
     });
       /* configuração vinda do banco: logo e menu inferior valem para todos */
       if (pacote.config && typeof pacote.config === 'object') {
@@ -681,8 +691,30 @@ function sincronizarDados(imediato) {
     }
     SALVANDO = true;
     try {
+      /* ENVIA SÓ O QUE MUDOU (ou tudo, se a coleção está defasada).
+         Mandar a base inteira a cada gravação era o que apagava trabalho:
+         um aparelho com a base velha em memória substituía no servidor as
+         fichas que outro acabou de gravar. Agora cada coleção vai completa
+         apenas quando o servidor não tem, ou quando o envio é manual
+         (`forcar`, no botão de recuperação). */
       const colecoes = {};
-      COLECOES_SINC.forEach(c => { if (Array.isArray(S[c])) colecoes[c] = S[c]; });
+      COLECOES_SINC.forEach(c => {
+        if (!Array.isArray(S[c])) return;
+        const desde = API.colecaoVista[c] || 0;
+        const sujo = (API.sujo && API.sujo[c]) || 0;
+        const emMemoria = S[c].length;
+        /* se o servidor tinha mais itens do que temos agora, a memória está
+           defasada: NÃO manda essa coleção (evita apagar o dos outros) */
+        const defasada = desde > emMemoria;
+        if (defasada && !API.forcarEnvio) {
+          console.warn('[dados] ' + c + ' defasada (' + emMemoria + ' na memória, '
+            + desde + ' no servidor) — não enviada para não apagar dado.');
+          return;
+        }
+        /* nada mudou desde o último envio e o servidor já tem: pula */
+        if (!API.forcarEnvio && desde && !sujo && desde === emMemoria) return;
+        colecoes[c] = S[c];
+      });
       /* configuração do portal (logo, menu inferior) é objeto, não lista —
          sem ela aqui o menu de 6 ícones ficaria só neste navegador */
       if (S.config && typeof S.config === 'object') colecoes.config = S.config;
@@ -693,6 +725,11 @@ function sincronizarDados(imediato) {
       API.ultimoSalvo = new Date().toISOString();
       API.erroSalvar = null;
       API.pendente = false;
+      Object.keys(colecoes).forEach(c => {
+        API.colecaoVista[c] = Math.max(API.colecaoVista[c] || 0, S[c].length);
+        API.sujo[c] = 0;
+      });
+      API.forcarEnvio = false;
       return true;
     } catch (e) {
       API.erroSalvar = e.message;
@@ -1579,6 +1616,16 @@ function normalizarTiposCalendario() {
 
 function salvar() {
   Store.set(CHAVE_DADOS, extrairDadosDe(S));
+  /* marca quais coleções cresceram/ mudaram desde a última leitura do
+     servidor: o envio manda só essas (ver sincronizarDados) */
+  if (typeof API === 'object' && API) {
+    API.sujo = API.sujo || {};
+    COLECOES_SINC.forEach(c => {
+      if (!Array.isArray(S[c])) return;
+      const vista = API.colecaoVista ? (API.colecaoVista[c] || 0) : 0;
+      if (S[c].length !== vista) API.sujo[c] = Date.now();
+    });
+  }
   /* publicado + com sessão? grava também no banco, para valer em qualquer
      aparelho e sobreviver à limpeza do navegador */
   if (typeof sincronizarDados === 'function') sincronizarDados(false);
@@ -3577,7 +3624,7 @@ function rodapeHTML() {
         <h4>Privacidade</h4>
         <p>Contato de anunciante protegido. Dados pessoais mínimos. Política de correção e exclusão na área do usuário.</p>
         <p class="mini">Ciclo ${esc(S.cicloAtivo)}${dataCarga() ? ' · dados de ' + dataCarga() : ''}</p>
-        <p class="mini fraco" title="Versão do site">versão 2026-11-29 21:19 · e8a6fde</p>
+        <p class="mini fraco" title="Versão do site">versão 2026-11-29 21:32 · 8b4f80b</p>
       </div>
     </div>
   </div></footer>`;
@@ -13785,8 +13832,13 @@ async function filaFichasEnviar() {
   };
   mostra(`Enviando ${pendentes.length} ficha(s) para a base…`);
 
+  /* SÓ AS COLEÇÕES QUE A FICHA MEXE. Mandar a base inteira já apagou
+     trabalho: um aparelho com base velha substituía no servidor as fichas
+     que outro tinha acabado de gravar. (O servidor agora também faz merge,
+     mas o certo é não mandar o que não mudou.) */
   const colecoes = {};
-  COLECOES_SINC.forEach(c => { if (Array.isArray(S[c])) colecoes[c] = S[c]; });
+  ['inscricoes', 'notas', 'resultados', 'cavalos', 'ginetes', 'eventos']
+    .forEach(c => { if (Array.isArray(S[c])) colecoes[c] = S[c]; });
   /* registra o que está sendo enviado: se a inscrição nova não estiver
      neste pacote, o defeito é antes do servidor */
   diag('inicio-envio', {
