@@ -3577,7 +3577,7 @@ function rodapeHTML() {
         <h4>Privacidade</h4>
         <p>Contato de anunciante protegido. Dados pessoais mínimos. Política de correção e exclusão na área do usuário.</p>
         <p class="mini">Ciclo ${esc(S.cicloAtivo)}${dataCarga() ? ' · dados de ' + dataCarga() : ''}</p>
-        <p class="mini fraco" title="Versão do site">versão 2026-11-29 21:16 · eac9914</p>
+        <p class="mini fraco" title="Versão do site">versão 2026-11-29 21:17 · a33aa67</p>
       </div>
     </div>
   </div></footer>`;
@@ -11288,6 +11288,7 @@ function adFicha() {
   FICHA_MSG = '';
   return `
   ${msg ? `<div class="aviso aviso-sucesso mb">${msg}</div>` : ''}
+  ${typeof fichaVersaoHTML === 'function' ? fichaVersaoHTML() : ''}
   <div class="card">
     <h3>Entrada de uma ficha</h3>
     <p class="mini fraco" style="margin-top:-6px">Mande a foto ou o print da ficha “Notas do Animal”. Eu leio, preencho os campos e você só confere.</p>
@@ -13439,7 +13440,24 @@ function fichasGravarLote() {
     return;
   }
   const boas = FICHAS_LOTE.filter(l => l.status === 'ok' && l.media != null && l.cavalo.trim() && l.ginete.trim());
-  if (!boas.length) { toast('Nenhuma ficha pronta para gravar.', 'erro'); return; }
+  if (!boas.length) {
+    /* DIZER O MOTIVO, linha por linha. "Nenhuma ficha pronta" sozinho não
+       ajuda: a pessoa não sabe se é nome, etapa que faltou ou grupo. */
+    diag('gravar-bloqueado', {
+      linhas: FICHAS_LOTE.map(l => ({ cavalo: l.cavalo, status: l.status, erro: l.erro }))
+    });
+    const motivos = FICHAS_LOTE.map((l, i) =>
+      `<b>${i + 1}.</b> ${esc(l.cavalo || l.nome || 'linha ' + (i + 1))}: ${esc(l.erro || 'sem média lida')}`
+    ).join('<br>');
+    const alvoMsg = $('#fcLeitura');
+    if (alvoMsg) {
+      alvoMsg.innerHTML = `<div class="aviso aviso-erro"><b>Nada foi gravado.</b>
+        <div class="mini mt-sm">${motivos || 'A leva está vazia.'}</div>
+        <div class="mini mt-sm">Corrija as linhas acima e clique em Gravar de novo.</div></div>`;
+    }
+    toast('Nada gravado: veja o motivo na tela.', 'erro');
+    return;
+  }
 
   const cicloLido = ev ? ev.ciclo : (dadosProva && dadosProva.ciclo);
 
@@ -13548,6 +13566,17 @@ function fichaLoteCategoria(i, catId) {
   l.status = (l.cavalo.trim() && l.ginete.trim() && l.media != null && !l.ignoradas.length)
     ? (l.faltando.length ? 'incompleta' : 'ok') : 'incompleta';
   desenharLote();
+}
+
+
+/* versão do app na tela de ficha: sem isso não dá para saber se a página
+   aberta no aparelho é a que acabou de ser publicada (o app não recarrega
+   sozinho, e uma aba antiga continua com o código antigo). */
+function fichaVersaoHTML() {
+  /* o rodapé já mostra a versão; aqui só sinalizo se a página está velha */
+  return `<div class="mini fraco" style="text-align:right;margin:2px 0 6px">
+    se algo aqui não bater com o que eu te disse, <b>recarregue a página</b>:
+    a versão está no rodapé.</div>`;
 }
 
 
