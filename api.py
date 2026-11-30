@@ -766,10 +766,13 @@ def estado_base():
                                  atualizado_em
                             from dados_app
                         order by chave""")
-    return jsonify({r["chave"]: {
+    saida = {r["chave"]: {
         "itens": r["itens"],
         "atualizado_em": r["atualizado_em"].isoformat() if r["atualizado_em"] else None
-    } for r in linhas})
+    } for r in linhas}
+    # marcador de versão: confere de fora se o merge por id está no ar
+    saida["_gravacao"] = {"modo": "merge-por-id", "versao": 2}
+    return jsonify(saida)
 
 
 def _itens(v):
@@ -804,6 +807,27 @@ def dados_gravar():
     for tipo, ids in (exclusoes.items() if isinstance(exclusoes, dict) else []):
         if isinstance(ids, list):
             apagados[tipo] = set(str(i) for i in ids)
+
+    # Registra todo envio que chega: o apagamento de 29/11 21:28 veio de um
+    # PUT de `salvar()` (nao da fila de fichas) e nao deixou rastro nenhum.
+    try:
+        quem = (g.get("usuario") or {}).get("email") or "?"
+    except Exception:
+        quem = "?"
+    chegaram = {k: (len(v) if isinstance(v, list) else "obj")
+                for k, v in colecoes.items() if k in ("inscricoes", "notas", "resultados")}
+    try:
+        atual_log = consultar("select valor from dados_app where chave = 'diag_log'", (), um=True)
+        log = atual_log["valor"] if atual_log and isinstance(atual_log["valor"], list) else []
+        log.append({"quando": datetime.now().isoformat(timespec="seconds"),
+                    "origem": "servidor", "passo": "put-recebido",
+                    "dados": {"quem": quem, "chegaram": chegaram}})
+        executar("""insert into dados_app (chave, valor, atualizado_em)
+                    values ('diag_log', %s, now())
+                    on conflict (chave) do update set valor = excluded.valor""",
+                 (json.dumps(log[-200:], ensure_ascii=False, default=str),))
+    except Exception:
+        pass
 
     gravadas = 0
     somados = 0
