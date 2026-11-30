@@ -3712,7 +3712,7 @@ function rodapeHTML() {
         <h4>Privacidade</h4>
         <p>Contato de anunciante protegido. Dados pessoais mínimos. Política de correção e exclusão na área do usuário.</p>
         <p class="mini">Ciclo ${esc(S.cicloAtivo)}${dataCarga() ? ' · dados de ' + dataCarga() : ''}</p>
-        <p class="mini fraco" title="Versão do site">versão 2026-11-29 22:49 · cdd9f2a</p>
+        <p class="mini fraco" title="Versão do site">versão 2026-11-30 08:21 · 9fe0115</p>
       </div>
     </div>
   </div></footer>`;
@@ -3933,19 +3933,13 @@ function blocoContagem(ciclo) {
    portal de mídia faz — e é o convite para vender a posição.
    ===================================================================== */
 function slotBanner(pos) {
+  /* SEM BANNER, NADA APARECE. O dono pediu: "quando não tiver banner salvo,
+     no lugar determinado, não deixe nada lá". Antes entrava um bloco
+     "Anuncie aqui" que parecia conteúdo do portal e ocupava espaço em três
+     lugares da home. */
   const cadastrado = (typeof bannerRotativo === 'function') ? bannerRotativo(pos) : '';
-  if (cadastrado) return `<div class="banner-home">${cadastrado}</div>`;
-
-  return `<div class="banner-home">
-    <a class="anuncio-vazio" href="#/sobre" aria-label="Anuncie neste espaço">
-      <span class="av-selo">Publicidade</span>
-      <span class="av-meio">
-        <b>Anuncie aqui</b>
-        <span>Sua marca para criadores de cavalo crioulo do Sul do país</span>
-      </span>
-      <span class="av-cta">Falar com o comercial</span>
-    </a>
-  </div>`;
+  if (!cadastrado) return '';
+  return `<div class="banner-home">${cadastrado}</div>`;
 }
 
 function pgInicio(el, r) {
@@ -11924,12 +11918,26 @@ const BANNER_POSICOES = [
   ['rodape', 'Rodapé', 'Em todas as páginas, antes do rodapé']
 ];
 
+/* data em AAAA-MM-DD, venha como vier: "2026-11-30", "2026-11-30T...",
+   "Mon, 30 Nov 2026 00:00:00 GMT" (formato de e-mail que o banco devolvia).
+   Sem esta normalização a comparação virava texto contra data e o banner
+   COM data de início nunca aparecia. */
+function dataBanner(v) {
+  if (!v) return '';
+  const s = String(v);
+  const iso = s.match(/(\d{4})-(\d{2})-(\d{2})/);
+  if (iso) return iso[1] + '-' + iso[2] + '-' + iso[3];
+  const d = new Date(s);
+  if (!isNaN(d.getTime())) return d.toISOString().slice(0, 10);
+  return '';
+}
+
 function bannersAtivos(posicao) {
   const hoje = new Date().toISOString().slice(0, 10);
-  return S.banners.filter(b => b.ativo !== false
+  return S.banners.filter(b => b && b.ativo !== false
     && (!posicao || b.posicao === posicao)
-    && (!b.inicio || b.inicio <= hoje)
-    && (!b.fim || b.fim >= hoje));
+    && (!dataBanner(b.inicio) || dataBanner(b.inicio) <= hoje)
+    && (!dataBanner(b.fim) || dataBanner(b.fim) >= hoje));
 }
 
 /* um banner por vez, alternando a cada visita (rotação equilibrada) */
