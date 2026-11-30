@@ -849,11 +849,13 @@ def dados_gravar():
                 # da inscrição, não na lista de exclusões.
                 ev_fora = set(str(x) for x in (valor.get("eventos") or []))
                 if ev_fora:
+                    # `um=True` devolve UM registro (dict), não uma lista:
+                    # iterar sobre ele dava 500 em qualquer gravação.
+                    linha = consultar(
+                        "select valor from dados_app where chave = 'inscricoes'", (), um=True)
                     vivos = {}
-                    for linha in consultar(
-                            "select valor from dados_app where chave = 'inscricoes'", (), um=True):
-                        for i in (_itens(linha["valor"]) or []):
-                            vivos[str(i.get("id"))] = str(i.get("eventoId"))
+                    for i in (_itens(linha["valor"] if linha else None) or []):
+                        vivos[str(i.get("id"))] = str(i.get("eventoId"))
                     antes = len(valor.get("inscricoes") or [])
                     valor = dict(valor)
                     valor["inscricoes"] = [x for x in (valor.get("inscricoes") or [])
