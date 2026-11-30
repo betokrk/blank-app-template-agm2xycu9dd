@@ -715,7 +715,14 @@ function sincronizarDados(imediato) {
          (`forcar`, no botão de recuperação). */
       const colecoes = {};
       COLECOES_SINC.forEach(c => {
-        if (!Array.isArray(S[c])) return;
+        /* COLECOES_SINC pode citar coleção que esta versão do app não tem
+           (ex.: 'nucleos' numa base antiga): sem esta guarda, o envio
+           estourava DEPOIS de gravar, e a pessoa via erro com a gravação
+           feita. */
+        if (!Array.isArray(S[c])) {
+          console.warn('[dados] coleção ausente no estado, não enviada: ' + c);
+          return;
+        }
         const desde = API.colecaoVista[c] || 0;
         const sujo = (API.sujo && API.sujo[c]) || 0;
         const emMemoria = S[c].length;
@@ -741,8 +748,14 @@ function sincronizarDados(imediato) {
         diag('envio-auto', {
           origem,
           colecoes: Object.keys(colecoes),
+          /* config e exclusoes são OBJETO, não lista: usar .length neles
+             estourava DENTRO do envio, depois do PUT ter dado certo — a
+             gravação funcionava e a pessoa via "não gravei na base". */
           tamanhos: Object.keys(colecoes).reduce((a, k) => {
-            a[k] = colecoes[k].length; return a;
+            const v = colecoes[k];
+            a[k] = Array.isArray(v) ? v.length
+              : (v && typeof v === 'object' ? 'objeto' : String(v));
+            return a;
           }, {}),
           vista: API.colecaoVista,
           memoria: COLECOES_SINC.reduce((a, k) => {
@@ -755,7 +768,10 @@ function sincronizarDados(imediato) {
       API.erroSalvar = null;
       API.pendente = false;
       Object.keys(colecoes).forEach(c => {
-        API.colecaoVista[c] = Math.max(API.colecaoVista[c] || 0, S[c].length);
+        const noEstado = Array.isArray(S[c]) ? S[c].length : null;
+        if (noEstado != null) {
+          API.colecaoVista[c] = Math.max(API.colecaoVista[c] || 0, noEstado);
+        }
         API.sujo[c] = 0;
       });
       API.forcarEnvio = false;
@@ -1689,7 +1705,8 @@ function salvar() {
     COLECOES_SINC.forEach(c => {
       if (!Array.isArray(S[c])) return;
       const vista = API.colecaoVista ? (API.colecaoVista[c] || 0) : 0;
-      if (S[c].length !== vista) API.sujo[c] = Date.now();
+      const tem = Array.isArray(S[c]) ? S[c].length : null;
+      if (tem != null && tem !== vista) API.sujo[c] = Date.now();
     });
   }
   /* publicado + com sessão? grava também no banco, para valer em qualquer
@@ -3690,7 +3707,7 @@ function rodapeHTML() {
         <h4>Privacidade</h4>
         <p>Contato de anunciante protegido. Dados pessoais mínimos. Política de correção e exclusão na área do usuário.</p>
         <p class="mini">Ciclo ${esc(S.cicloAtivo)}${dataCarga() ? ' · dados de ' + dataCarga() : ''}</p>
-        <p class="mini fraco" title="Versão do site">versão 2026-11-29 21:56 · b78f3fe</p>
+        <p class="mini fraco" title="Versão do site">versão 2026-11-29 22:01 · 91951ab</p>
       </div>
     </div>
   </div></footer>`;
@@ -14105,7 +14122,10 @@ function recuperacaoHTML() {
   COLECOES_SINC.forEach(c => {
     if (!Array.isArray(S[c])) return;
     const vista = (API.colecaoVista && API.colecaoVista[c]) || 0;
-    if (S[c].length > vista) maior.push(c + ' (' + S[c].length + ' aqui, ' + vista + ' na base)');
+    const aqui = S[c].length;                      /* S[c] já é lista aqui */
+    if (vista != null && aqui > vista) {
+      maior.push(c + ' (' + aqui + ' aqui, ' + vista + ' na base)');
+    }
   });
   if (!maior.length) return '';
   return `<div class="aviso aviso-atencao">
