@@ -3624,7 +3624,7 @@ function rodapeHTML() {
         <h4>Privacidade</h4>
         <p>Contato de anunciante protegido. Dados pessoais mínimos. Política de correção e exclusão na área do usuário.</p>
         <p class="mini">Ciclo ${esc(S.cicloAtivo)}${dataCarga() ? ' · dados de ' + dataCarga() : ''}</p>
-        <p class="mini fraco" title="Versão do site">versão 2026-11-29 21:37 · d2cb18c</p>
+        <p class="mini fraco" title="Versão do site">versão 2026-11-29 21:38 · 2be8d1a</p>
       </div>
     </div>
   </div></footer>`;
@@ -14125,6 +14125,21 @@ function iniciar() {
       } catch (e) { console.warn('[ranking] recálculo falhou:', e.message); }
       const tok = Store.get(CHAVE + '-token', null);
       if (tok) { API.token = tok; }
+      /* LINK COM SESSÃO: o token vem no fragmento (#t=...) porque o
+         fragmento nunca é enviado ao servidor nem fica no log dele. Serve
+         para acertar o app do celular sem digitar a senha nele. */
+      try {
+        const frag = String(location.hash || '');
+        const m = frag.match(/[#&]t=([A-Za-z0-9_\-]{20,})/);
+        if (m) {
+          API.token = m[1];
+          Store.set(CHAVE + '-token', m[1]);
+          if (history && history.replaceState) {
+            history.replaceState(null, '', location.pathname + location.search);
+          }
+          if (typeof toast === 'function') toast('Sessão ativada neste aparelho.');
+        }
+      } catch (e) { }
       render();
     });
   } else {
