@@ -3712,7 +3712,7 @@ function rodapeHTML() {
         <h4>Privacidade</h4>
         <p>Contato de anunciante protegido. Dados pessoais mínimos. Política de correção e exclusão na área do usuário.</p>
         <p class="mini">Ciclo ${esc(S.cicloAtivo)}${dataCarga() ? ' · dados de ' + dataCarga() : ''}</p>
-        <p class="mini fraco" title="Versão do site">versão 2026-11-29 22:46 · 6c96590</p>
+        <p class="mini fraco" title="Versão do site">versão 2026-11-29 22:49 · cdd9f2a</p>
       </div>
     </div>
   </div></footer>`;
@@ -11912,14 +11912,16 @@ function fichaGravar() {
 
 /* =============== 2. BANNERS — publicidade rotativa =============== */
 
+/* CADA POSIÇÃO E O SEU LUGAR — conferido no portal, um por um.
+   O rótulo diz onde aparece, para não haver dúvida ao cadastrar. */
 const BANNER_POSICOES = [
-  ['home1', 'Home 1 — entre Ranking e Mapa', 'Anúncio na página inicial (formato horizontal)'],
-  ['home2', 'Home 2 — entre Mapa e Gráfico', 'Anúncio na página inicial (formato horizontal)'],
-  ['home3', 'Home 3 — abaixo do Gráfico', 'Anúncio na página inicial (formato horizontal)'],
-  ['topo', 'Faixa do topo', 'Acima do conteúdo, em todas as páginas'],
-  ['listas', 'Entre listas', 'No meio das listas de ranking e competidores'],
-  ['lateral', 'Lateral', 'Coluna direita em telas grandes'],
-  ['rodape', 'Rodapé', 'Antes do rodapé, em todas as páginas']
+  ['home1', 'Home 1 — entre Ranking e Mapa', 'Só na página inicial'],
+  ['home2', 'Home 2 — entre Mapa e Gráfico', 'Só na página inicial'],
+  ['home3', 'Home 3 — abaixo do Gráfico', 'Só na página inicial'],
+  ['topo', 'Faixa do topo', 'Em todas as páginas, acima do conteúdo'],
+  ['listas', 'Entre listas', 'Na aba Rankings, entre as categorias'],
+  ['lateral', 'Lateral', 'Na aba Provas: faixa no celular, coluna em tela grande'],
+  ['rodape', 'Rodapé', 'Em todas as páginas, antes do rodapé']
 ];
 
 function bannersAtivos(posicao) {
