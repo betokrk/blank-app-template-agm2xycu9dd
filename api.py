@@ -687,35 +687,43 @@ def dados_ler():
 def diag_gravar():
     """Registra um passo da gravação para diagnóstico.
 
-    Serve para ver, no servidor, o que o aparelho do usuário fez quando
-    clicou em Gravar — quantas fichas entraram, quantas saíram, o que o
-    servidor respondeu. Sem isso o defeito fica invisível: a tela diz uma
-    coisa e o banco outra, e não há onde olhar.
+    Guarda em `dados_app` na chave `diag_log` (a mesma tabela das coleções),
+    para não depender de migração nova: migração que não roda deixaria o
+    diagnóstico inútil justamente quando ele é necessário.
     """
     d = request.get_json(silent=True) or {}
-    texto = json.dumps(d, ensure_ascii=False, default=str)[:4000]
+    linha = {
+        "quando": datetime.now().isoformat(timespec="seconds"),
+        "origem": (d.get("origem") or "app")[:40],
+        "passo": d.get("passo"),
+        "dados": {k: v for k, v in d.items() if k not in ("origem", "passo", "quando")},
+    }
     try:
-        executar("""insert into diag_app (origem, texto, criado_em)
-                    values (%s,%s, now())""", ((d.get("origem") or "app")[:40], texto))
+        atual = consultar("select valor from dados_app where chave = 'diag_log'", (), um=True)
+        lista = atual["valor"] if atual and isinstance(atual["valor"], list) else []
+        lista.append(linha)
+        lista = lista[-200:]
+        executar("""insert into dados_app (chave, valor, atualizado_em)
+                    values ('diag_log', %s, now())
+                    on conflict (chave) do update
+                       set valor = excluded.valor, atualizado_em = now()""",
+                 (json.dumps(lista, ensure_ascii=False, default=str),))
         db().commit()
-    except Exception:
+    except Exception as e:
         db().rollback()
-        return jsonify(ok=False), 200
+        return jsonify(ok=False, erro=str(e)[:200])
     return jsonify(ok=True)
 
 
 @app.get("/api/diag")
 def diag_ler():
-    """Últimos passos registrados (para eu ler o que aconteceu)."""
+    """Últimos passos registrados, do mais novo para o mais antigo."""
     try:
-        linhas = consultar("""select origem, texto, criado_em
-                                from diag_app order by id desc limit 60""")
+        atual = consultar("select valor from dados_app where chave = 'diag_log'", (), um=True)
+        lista = atual["valor"] if atual and isinstance(atual["valor"], list) else []
     except Exception:
-        return jsonify(itens=[], aviso="tabela diag_app ainda não existe")
-    return jsonify(itens=[{
-        "origem": r["origem"], "texto": r["texto"],
-        "quando": r["criado_em"].isoformat() if r["criado_em"] else None
-    } for r in linhas])
+        lista = []
+    return jsonify(itens=list(reversed(lista))[:80])
 
 
 @app.get("/api/estado-base")
