@@ -3577,7 +3577,7 @@ function rodapeHTML() {
         <h4>Privacidade</h4>
         <p>Contato de anunciante protegido. Dados pessoais mínimos. Política de correção e exclusão na área do usuário.</p>
         <p class="mini">Ciclo ${esc(S.cicloAtivo)}${dataCarga() ? ' · dados de ' + dataCarga() : ''}</p>
-        <p class="mini fraco" title="Versão do site">versão 2026-11-29 20:31 · 7a52f08</p>
+        <p class="mini fraco" title="Versão do site">versão 2026-11-29 21:09 · cf9b5a9</p>
       </div>
     </div>
   </div></footer>`;
@@ -13451,7 +13451,12 @@ function fichasGravarLote() {
     plano.eventoId = novo.id;
   }
 
+  const antesIns = S.inscricoes.length, antesNotas = S.notas.length;
   const r = maestroAplicar(plano);
+  diag('aplicar', { ok: !!r.ok, msg: r.msg || null, aceitos: aceitos.length,
+    inscricoesAntes: antesIns, inscricoesDepois: S.inscricoes.length,
+    notasAntes: antesNotas, notasDepois: S.notas.length,
+    evento: plano.eventoId });
   if (!r.ok) { toast(r.msg || 'Não foi possível gravar.', 'erro'); return; }
 
   recalcularProva(plano.eventoId);
@@ -13723,6 +13728,16 @@ async function filaFichasEnviar() {
 
   const colecoes = {};
   COLECOES_SINC.forEach(c => { if (Array.isArray(S[c])) colecoes[c] = S[c]; });
+  /* registra o que está sendo enviado: se a inscrição nova não estiver
+     neste pacote, o defeito é antes do servidor */
+  diag('inicio-envio', {
+    pendentes: pendentes.length,
+    inscricoesLocais: S.inscricoes.length,
+    notasLocais: S.notas.length,
+    resultadosLocais: S.resultados.length,
+    temToken: !!API.token,
+    idsPendentes: pendentes.slice(0, 5).map(f => f.aceito && f.aceito.cavalo)
+  });
   if (S.config && typeof S.config === 'object') colecoes.config = S.config;
   if (typeof EXCLUIDOS !== 'undefined') colecoes.exclusoes = EXCLUIDOS;
 
@@ -13730,6 +13745,8 @@ async function filaFichasEnviar() {
     const r = await api('/admin/dados', { method: 'PUT', body: JSON.stringify({ colecoes }) });
     API.ultimoSalvo = new Date().toISOString();
     API.erroSalvar = null;
+    diag('put-ok', { resposta: r, inscricoesEnviadas: (colecoes.inscricoes || []).length,
+      notasEnviadas: (colecoes.notas || []).length });
 
     /* marca como enviada só depois da confirmação do servidor */
     const agora = new Date().toISOString().slice(0, 16).replace('T', ' ');
@@ -13760,6 +13777,8 @@ async function filaFichasEnviar() {
     return true;
   } catch (e) {
     const msg = String(e.message || e);
+    diag('put-erro', { erro: msg, status: e.status || null,
+      inscricoesLocais: S.inscricoes.length });
     /* erro do servidor: guarda na fila com o motivo e NÃO finge sucesso */
     const lista = filaFichas().map(f => (f.enviadaEm ? f : { ...f, erro: msg }));
     filaFichasSalvar(lista);
@@ -13840,6 +13859,24 @@ async function filaFichasConectar() {
   if (filaFichasPendentes().length) return filaFichasEnviar();
   render();
   return true;
+}
+
+
+/* =====================================================================
+   REGISTRO DE DIAGNÓSTICO
+
+   Quando a gravação "não vai", não existe onde olhar: a tela diz uma
+   coisa e o banco outra. Aqui cada passo importante é enviado ao servidor
+   (só contagem, id e mensagem de erro — nenhum dado de pessoa). Assim eu
+   consigo ver o que aconteceu no aparelho, em vez de adivinhar.
+   ===================================================================== */
+function diag(passo, dados) {
+  try {
+    if (typeof api !== 'function' || !apiDisponivel()) return;
+    api('/diag', { method: 'POST', body: JSON.stringify(Object.assign({
+      origem: 'ficha', quando: new Date().toISOString(), passo
+    }, dados || {})) }).catch(() => {});
+  } catch (e) { /* diagnóstico nunca quebra a gravação */ }
 }
 
 

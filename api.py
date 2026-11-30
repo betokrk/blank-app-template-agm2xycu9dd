@@ -683,6 +683,41 @@ def dados_ler():
     return jsonify({r["chave"]: r["valor"] for r in linhas})
 
 
+@app.post("/api/diag")
+def diag_gravar():
+    """Registra um passo da gravação para diagnóstico.
+
+    Serve para ver, no servidor, o que o aparelho do usuário fez quando
+    clicou em Gravar — quantas fichas entraram, quantas saíram, o que o
+    servidor respondeu. Sem isso o defeito fica invisível: a tela diz uma
+    coisa e o banco outra, e não há onde olhar.
+    """
+    d = request.get_json(silent=True) or {}
+    texto = json.dumps(d, ensure_ascii=False, default=str)[:4000]
+    try:
+        executar("""insert into diag_app (origem, texto, criado_em)
+                    values (%s,%s, now())""", ((d.get("origem") or "app")[:40], texto))
+        db().commit()
+    except Exception:
+        db().rollback()
+        return jsonify(ok=False), 200
+    return jsonify(ok=True)
+
+
+@app.get("/api/diag")
+def diag_ler():
+    """Últimos passos registrados (para eu ler o que aconteceu)."""
+    try:
+        linhas = consultar("""select origem, texto, criado_em
+                                from diag_app order by id desc limit 60""")
+    except Exception:
+        return jsonify(itens=[], aviso="tabela diag_app ainda não existe")
+    return jsonify(itens=[{
+        "origem": r["origem"], "texto": r["texto"],
+        "quando": r["criado_em"].isoformat() if r["criado_em"] else None
+    } for r in linhas])
+
+
 @app.get("/api/estado-base")
 def estado_base():
     """Tamanho e data de cada coleção da base — só agregado, sem dado de pessoa.
