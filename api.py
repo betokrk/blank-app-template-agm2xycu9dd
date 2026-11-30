@@ -998,11 +998,255 @@ def dados_gravar():
 
 
 # --------------------------------------------------------------------- estático
+#
+# SEO: o app é uma página só (SPA) e o servidor devolvia o MESMO HTML para
+# toda rota. O Google então via uma única página e não enxergava as abas.
+# Aqui o servidor injeta, no HTML, o título, a descrição, o canonical e os
+# dados estruturados CERTOS para cada caminho. Nada muda na construção do
+# site: o HTML é o mesmo, só com as etiquetas do <head> preenchidas.
+#
+# Se algo falhar, serve o index.html como está — o site nunca cai por causa
+# de SEO.
+
+SITE = "https://proprietario.net"
+
+# dados estruturados que valem para o site inteiro
+JSONLD_SITE = {
+    "@context": "https://schema.org",
+    "@graph": [
+        {
+            "@type": "WebSite",
+            "@id": SITE + "/#site",
+            "url": SITE + "/",
+            "name": "Freio do Proprietário",
+            "alternateName": ["Portal Freio do Proprietário", "Freio do Proprietário - Cavalo Crioulo"],
+            "description": "Rankings, provas, resultados, cavalos e ginetes do Freio do Proprietário, "
+                           "modalidade do Cavalo Crioulo da ABCCC. Pontuação pelas regras do regulamento.",
+            "inLanguage": "pt-BR",
+            "publisher": {"@id": SITE + "/#organizacao"}
+        },
+        {
+            "@type": "Organization",
+            "@id": SITE + "/#organizacao",
+            "name": "Freio do Proprietário",
+            "url": SITE + "/",
+            "logo": SITE + "/logo-fp.png",
+            "sameAs": ["https://www.cavalocrioulo.org.br/"]
+        }
+    ]
+}
+
+
+def _jsonld(dados):
+    return json.dumps(dados, ensure_ascii=False).replace("</", "<" + chr(92) + "/")
+
+
+def _paginas_seo():
+    """Título, descrição e dados estruturados de cada caminho público.
+
+    As palavras que importam para quem procura estão no título e na
+    descrição: cavalo crioulo, ABCCC, Freio do Proprietário, Freio de Ouro.
+    """
+    return {
+        "": {
+            "titulo": "Freio do Proprietário | Cavalo Crioulo — rankings, provas e resultados",
+            "descricao": "Rankings do Freio do Proprietário (Cavalo Crioulo, ABCCC) por ciclo e "
+                         "categoria, com provas, resultados, cavalos e ginetes. Pontuação e "
+                         "habilitação conforme o regulamento, com a fonte de cada número.",
+            "prio": "1.0"
+        },
+        "/rankings": {
+            "titulo": "Rankings do Freio do Proprietário 2027 | Cavalo Crioulo ABCCC",
+            "descricao": "Ranking de todas as categorias do Freio do Proprietário — Amador, Master, "
+                         "Sênior e Feminina — com pontos, médias e situação de habilitação de cada "
+                         "conjunto no ciclo. Cavalo Crioulo, ABCCC.",
+            "prio": "0.9"
+        },
+        "/provas": {
+            "titulo": "Provas e calendário do Freio do Proprietário | Cavalo Crioulo",
+            "descricao": "Calendário das etapas credenciadoras do Freio do Proprietário: datas, "
+                         "cidades e resultados das provas realizadas. Cavalo Crioulo, ABCCC.",
+            "prio": "0.8"
+        },
+        "/credenciadoras": {
+            "titulo": "Etapas credenciadoras do Freio do Proprietário | Cavalo Crioulo",
+            "descricao": "Todas as etapas credenciadoras do Freio do Proprietário no ciclo: onde "
+                         "acontecem, quando e quem pontua para a Final.",
+            "prio": "0.7"
+        },
+        "/final": {
+            "titulo": "Final do Freio do Proprietário | Cavalo Crioulo ABCCC",
+            "descricao": "Classificação da Final do Freio do Proprietário por categoria, com notas, "
+                         "posições e a trajetória de cada conjunto até a decisão.",
+            "prio": "0.8"
+        },
+        "/competidores": {
+            "titulo": "Competidores e ginetes do Freio do Proprietário | Cavalo Crioulo",
+            "descricao": "Ginetes e competidores do Freio do Proprietário: histórico em provas, "
+                         "cavalos montados e desempenho no ciclo.",
+            "prio": "0.7"
+        },
+        "/cavalos": {
+            "titulo": "Cavalos Crioulos do Freio do Proprietário | genealogia e resultados",
+            "descricao": "Fichas de cavalos crioulos do Freio do Proprietário: genealogia, "
+                         "resultados, médias por etapa e histórico em provas.",
+            "prio": "0.7"
+        },
+        "/jurados": {
+            "titulo": "Jurados do Freio do Proprietário | Cavalo Crioulo",
+            "descricao": "Jurados que atuam nas etapas credenciadoras do Freio do Proprietário.",
+            "prio": "0.5"
+        },
+        "/estatisticas": {
+            "titulo": "Estatísticas do Freio do Proprietário | Cavalo Crioulo",
+            "descricao": "Números do Freio do Proprietário: provas, inscrições, médias e evolução "
+                         "por ciclo e categoria.",
+            "prio": "0.6"
+        },
+        "/como-funciona": {
+            "titulo": "Como funciona o Freio do Proprietário | regras e pontuação",
+            "descricao": "Etapas, pontuação e habilitação do Freio do Proprietário explicadas a "
+                         "partir do regulamento da ABCCC: Tabela 4 do Art. 14 e Art. 15.",
+            "prio": "0.6"
+        },
+        "/noticias": {
+            "titulo": "Notícias do Cavalo Crioulo e do Freio do Proprietário",
+            "descricao": "Notícias do Cavalo Crioulo, do Freio do Proprietário e das provas da "
+                         "ABCCC na Serra Catarinense.",
+            "prio": "0.7"
+        },
+        "/historia": {
+            "titulo": "História do Freio do Proprietário | Cavalo Crioulo",
+            "descricao": "A história do Freio do Proprietário e da modalidade dentro do Cavalo Crioulo.",
+            "prio": "0.5"
+        },
+        "/sobre": {
+            "titulo": "Sobre o portal do Freio do Proprietário | Cavalo Crioulo",
+            "descricao": "O que este portal publica, de onde vêm os números e como cada resultado "
+                         "é conferido.",
+            "prio": "0.5"
+        },
+        "/classificados": {
+            "titulo": "Classificados do Cavalo Crioulo | Freio do Proprietário",
+            "descricao": "Classificados de cavalos crioulos e produtos para criadores.",
+            "prio": "0.4"
+        },
+        "/videos": {
+            "titulo": "Vídeos do Freio do Proprietário | Cavalo Crioulo",
+            "descricao": "Vídeos de provas e finais do Freio do Proprietário no Cavalo Crioulo.",
+            "prio": "0.5"
+        },
+        "/genealogia": {
+            "titulo": "Genealogia de cavalos crioulos | Freio do Proprietário",
+            "descricao": "Árvore genealógica de cavalos crioulos do Freio do Proprietário.",
+            "prio": "0.5"
+        }
+    }
+
+
+def _html_com_seo(caminho):
+    """Lê o index.html e troca as etiquetas de SEO daquele caminho."""
+    arquivo = os.path.join(ESTATICO, "index.html")
+    with open(arquivo, encoding="utf-8") as f:
+        html = f.read()
+
+    paginas = _paginas_seo()
+    dada = paginas.get(caminho) or paginas.get("/" + caminho.strip("/") if caminho else "")
+    if not dada:
+        # rota de detalhe (prova, cavalo, competidor): título genérico mas correto
+        pedaco = caminho.strip("/").split("/")
+        tipo = pedaco[0] if pedaco else ""
+        nomes = {"prova": "Prova", "cavalo": "Cavalo Crioulo", "competidor": "Competidor",
+                 "jurado": "Jurado", "conjunto": "Conjunto", "ciclo": "Ciclo",
+                 "busca": "Busca"}
+        if tipo in nomes:
+            dada = {
+                "titulo": nomes[tipo] + " | Freio do Proprietário — Cavalo Crioulo",
+                "descricao": nomes[tipo] + " do Freio do Proprietário, modalidade do Cavalo "
+                             "Crioulo da ABCCC: resultados, médias e histórico.",
+                "prio": "0.6"
+            }
+        else:
+            dada = paginas[""]
+
+    url = SITE + ("/" + caminho.strip("/") if caminho.strip("/") else "/")
+
+    # título e descrição
+    html = re.sub(r"<title>.*?</title>", "<title>" + dada["titulo"] + "</title>",
+                  html, count=1, flags=re.S)
+    html = re.sub(r'<meta name="description" content="[^"]*">',
+                  '<meta name="description" content="' + dada["descricao"] + '">',
+                  html, count=1)
+    html = re.sub(r'<meta property="og:title" content="[^"]*">',
+                  '<meta property="og:title" content="' + dada["titulo"] + '">',
+                  html, count=1)
+    html = re.sub(r'<meta property="og:description" content="[^"]*">',
+                  '<meta property="og:description" content="' + dada["descricao"] + '">',
+                  html, count=1)
+    html = re.sub(r'<meta property="og:url" content="[^"]*">',
+                  '<meta property="og:url" content="' + url + '">',
+                  html, count=1)
+    html = re.sub(r'<meta name="twitter:title" content="[^"]*">',
+                  '<meta name="twitter:title" content="' + dada["titulo"] + '">',
+                  html, count=1)
+    html = re.sub(r'<meta name="twitter:description" content="[^"]*">',
+                  '<meta name="twitter:description" content="' + dada["descricao"] + '">',
+                  html, count=1)
+
+    bloco = (
+        '\n<link rel="canonical" href="' + url + '">'
+        '\n<meta name="robots" content="index,follow,max-image-preview:large">'
+        '\n<script type="application/ld+json">' + _jsonld(JSONLD_SITE) + '</script>'
+        '\n</head>'
+    )
+    html = html.replace("</head>", bloco, 1)
+    return html
 
 
 @app.get("/")
 def raiz():
-    return send_from_directory(ESTATICO, "index.html")
+    try:
+        return _html_com_seo(""), 200, {"Content-Type": "text/html; charset=utf-8"}
+    except Exception as e:
+        print("[seo] falhou na home:", e, flush=True)
+        return send_from_directory(ESTATICO, "index.html")
+
+
+@app.get("/sitemap.xml")
+def sitemap_dinamico():
+    """Sitemap gerado do banco: inclui as provas, que mudam toda semana."""
+    base = ["", "/rankings", "/provas", "/credenciadoras", "/final", "/competidores",
+            "/cavalos", "/jurados", "/estatisticas", "/como-funciona", "/noticias",
+            "/historia", "/sobre", "/videos", "/genealogia", "/classificados"]
+    urls = []
+    try:
+        # `chave` é o identificador que o app usa na rota /prova/<id>
+        for e in consultar("select chave, atualizado_em from evento order by atualizado_em desc limit 400"):
+            chave = e["chave"]
+            if not chave:
+                continue
+            urls.append(("/prova/" + str(chave), str(e["atualizado_em"] or "")[:10]))
+    except Exception:
+        pass
+    linhas = ['<?xml version="1.0" encoding="UTF-8"?>',
+              '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">']
+    for b in base:
+        linhas.append("<url><loc>" + SITE + (b or "/") + "</loc>"
+                      "<changefreq>" + ("daily" if b in ("", "/rankings", "/provas") else "weekly") + "</changefreq>"
+                      "<priority>" + ("1.0" if not b else "0.8") + "</priority></url>")
+    for u, quando in urls:
+        linhas.append("<url><loc>" + SITE + u + "</loc>"
+                      + ("<lastmod>" + quando + "</lastmod>" if quando else "")
+                      + "<changefreq>weekly</changefreq><priority>0.6</priority></url>")
+    linhas.append("</urlset>")
+    return "\n".join(linhas), 200, {"Content-Type": "application/xml; charset=utf-8"}
+
+
+@app.get("/robots.txt")
+def robots_dinamico():
+    return ("User-agent: *\nAllow: /\nDisallow: /api/\nDisallow: /admin/\n"
+            "Disallow: /admin\n\nSitemap: " + SITE + "/sitemap.xml\n",
+            200, {"Content-Type": "text/plain; charset=utf-8"})
 
 
 @app.get("/<path:arquivo>")
@@ -1010,7 +1254,12 @@ def estatico(arquivo):
     caminho = os.path.join(ESTATICO, arquivo)
     if os.path.isfile(caminho):
         return send_from_directory(ESTATICO, arquivo)
-    return send_from_directory(ESTATICO, "index.html")
+    # rota do app (SPA): mesma página, com o SEO daquele caminho
+    try:
+        return _html_com_seo(arquivo), 200, {"Content-Type": "text/html; charset=utf-8"}
+    except Exception as e:
+        print("[seo] falhou em /" + str(arquivo) + ":", e, flush=True)
+        return send_from_directory(ESTATICO, "index.html")
 
 
 def autopreparar():
