@@ -514,15 +514,27 @@ def admin_banner_criar():
     pos = d.get("posicao", "topo")
     if pos not in POSICOES_BANNER:
         return jsonify(erro="Posição inválida."), 400
-    cur = executar("""
-        insert into banner (titulo, texto, link, imagem_url, cor, posicao, inicio, fim, ativo)
-        values (%s,%s,%s,%s,%s,%s,%s,%s,%s) returning id""",
-        (d["titulo"].strip(), d.get("texto"), d.get("link"), d.get("imagem_url"),
-         d.get("cor"), pos, d.get("inicio") or None, d.get("fim") or None,
-         d.get("ativo", True)))
-    novo_id = cur.fetchone()[0]
-    auditar("criar", "banner", novo_id, None, d)
-    db().commit()
+    try:
+        cur = executar("""
+            insert into banner (titulo, texto, link, imagem_url, cor, posicao, inicio, fim, ativo)
+            values (%s,%s,%s,%s,%s,%s,%s,%s,%s) returning id""",
+            (d["titulo"].strip(), d.get("texto"), d.get("link"), d.get("imagem_url"),
+             d.get("cor"), pos, d.get("inicio") or None, d.get("fim") or None,
+             d.get("ativo", True)))
+        novo_id = cur.fetchone()[0]
+        auditar("criar", "banner", novo_id, None, d)
+        db().commit()
+    except Exception as e:
+        db().rollback()
+        msg = str(e)
+        print("[banner] falha ao criar:", msg[:300], flush=True)
+        if "banner_posicao_check" in msg:
+            return jsonify(erro="A tabela ainda não aceita a posição '" + pos
+                                + "'. Falta aplicar a migração db/008 (posições do banner)."), 400
+        if "too long" in msg or "exceeds" in msg:
+            return jsonify(erro="A imagem é grande demais para o banco. Envie um arquivo menor "
+                                "(até 200 KB) ou use um endereço de imagem (URL)."), 400
+        return jsonify(erro="Não gravei o banner: " + msg[:200]), 400
     return jsonify(ok=True, id=novo_id)
 
 
@@ -548,16 +560,28 @@ def admin_banner_editar(bid):
     pos_nova = campo("posicao", antes["posicao"])
     if pos_nova not in ("home1", "home2", "home3", "topo", "listas", "lateral", "rodape"):
         pos_nova = antes["posicao"]
-    executar("""update banner set titulo=%s, texto=%s, link=%s, imagem_url=%s, cor=%s,
-                posicao=%s, inicio=%s, fim=%s, ativo=%s, atualizado_em=now()
-                where id=%s""",
-             (campo("titulo", antes["titulo"]), campo("texto", antes["texto"]),
-              campo("link", antes["link"]), campo("imagem_url", antes["imagem_url"]),
-              campo("cor", antes["cor"]), pos_nova,
-              campo("inicio", antes["inicio"]), campo("fim", antes["fim"]),
-              d.get("ativo", antes["ativo"]), bid))
-    auditar("editar", "banner", bid, antes, d)
-    db().commit()
+    try:
+        executar("""update banner set titulo=%s, texto=%s, link=%s, imagem_url=%s, cor=%s,
+                    posicao=%s, inicio=%s, fim=%s, ativo=%s, atualizado_em=now()
+                    where id=%s""",
+                 (campo("titulo", antes["titulo"]), campo("texto", antes["texto"]),
+                  campo("link", antes["link"]), campo("imagem_url", antes["imagem_url"]),
+                  campo("cor", antes["cor"]), pos_nova,
+                  campo("inicio", antes["inicio"]), campo("fim", antes["fim"]),
+                  d.get("ativo", antes["ativo"]), bid))
+        auditar("editar", "banner", bid, antes, d)
+        db().commit()
+    except Exception as e:
+        db().rollback()
+        msg = str(e)
+        print("[banner] falha ao editar:", msg[:300], flush=True)
+        if "banner_posicao_check" in msg:
+            return jsonify(erro="A tabela ainda não aceita a posição '" + str(pos_nova)
+                                + "'. Falta aplicar a migração db/008 (posições do banner)."), 400
+        if "too long" in msg or "exceeds" in msg:
+            return jsonify(erro="A imagem é grande demais para o banco. Envie um arquivo menor "
+                                "(até 200 KB) ou use um endereço de imagem (URL)."), 400
+        return jsonify(erro="Não gravei o banner: " + msg[:200]), 400
     return jsonify(ok=True)
 
 
