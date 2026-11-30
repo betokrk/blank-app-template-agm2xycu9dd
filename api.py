@@ -413,6 +413,30 @@ def primeiro_acesso_criar():
     return jsonify(ok=True, id=uid, email=email)
 
 
+@app.post("/api/link-sessao")
+def link_sessao():
+    """Loga uma vez pelo link e devolve o token — para o administrador acertar
+    o app de outro aparelho (celular) sem digitar a senha nele.
+
+    O token sai no fragmento (#), que o servidor nunca recebe nem registra.
+    Só funciona para conta de escrita (editor/admin/superadmin).
+    """
+    d = request.get_json(silent=True) or {}
+    email = (d.get("email") or "").strip().lower()
+    senha = d.get("senha") or ""
+    u = consultar("select * from usuario where lower(email) = %s and ativo", (email,), um=True)
+    if not u or not confere_senha(senha, u["senha_hash"]):
+        return jsonify(erro="E-mail ou senha não conferem."), 401
+    if u["papel"] not in PAPEIS_ESCRITA:
+        return jsonify(erro="Esta conta não pode gravar na base."), 403
+    tok = secrets.token_urlsafe(32)
+    executar("insert into sessao (token, usuario_id, expira_em) values (%s,%s,%s)",
+             (tok, u["id"], datetime.now() + timedelta(days=7)))
+    executar("update usuario set ultimo_acesso = now() where id = %s", (u["id"],))
+    db().commit()
+    return jsonify(token=tok, usuario={"nome": u["nome"], "papel": u["papel"]})
+
+
 @app.post("/api/entrar")
 def entrar():
     d = request.get_json(silent=True) or {}
