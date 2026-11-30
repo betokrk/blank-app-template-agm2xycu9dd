@@ -235,7 +235,11 @@ def pessoas():
 
 @app.get("/api/banners")
 def banners():
-    return jsonify(consultar("select id, titulo, texto, link, imagem_url, cor, posicao from vw_banner_ativo"))
+    # devolve também período e métricas: o app precisa do período para nao
+    # mostrar banner fora da vigência e das impressões para o painel
+    return jsonify(consultar(
+        "select id, titulo, texto, link, imagem_url, cor, posicao, inicio, fim, "
+        "ativo, impressoes, cliques from vw_banner_ativo"))
 
 
 @app.post("/api/banner/<int:bid>/clique")
@@ -503,8 +507,12 @@ def admin_banner_criar():
     d = request.get_json(silent=True) or {}
     if not (d.get("titulo") or "").strip():
         return jsonify(erro="Informe o título."), 400
+    # POSIÇÕES: o app oferece sete (as três da home + topo/listas/lateral/rodapé).
+    # O servidor só aceitava quatro, então banner na Home 1, 2 ou 3 voltava
+    # "Posição inválida" e o banner nunca entrava - era o defeito relatado.
+    POSICOES_BANNER = ("home1", "home2", "home3", "topo", "listas", "lateral", "rodape")
     pos = d.get("posicao", "topo")
-    if pos not in ("topo", "listas", "lateral", "rodape"):
+    if pos not in POSICOES_BANNER:
         return jsonify(erro="Posição inválida."), 400
     cur = executar("""
         insert into banner (titulo, texto, link, imagem_url, cor, posicao, inicio, fim, ativo)
@@ -525,13 +533,28 @@ def admin_banner_editar(bid):
     antes = consultar("select * from banner where id = %s", (bid,), um=True)
     if not antes:
         return jsonify(erro="Banner não encontrado."), 404
+    def campo(chave, atual):
+        """Usa o que veio; se veio vazio/ausente, MANTÉM o que já estava.
+
+        Antes, editar um banner (inclusive só ligar/desligar) mandava
+        inicio/fim vazios e APAGAVA o período. O banner então ficava sem
+        prazo, ou saía do ar, sem ninguém ter pedido.
+        """
+        v = d.get(chave, None)
+        if v is None or (isinstance(v, str) and not v.strip()):
+            return atual
+        return v
+
+    pos_nova = campo("posicao", antes["posicao"])
+    if pos_nova not in ("home1", "home2", "home3", "topo", "listas", "lateral", "rodape"):
+        pos_nova = antes["posicao"]
     executar("""update banner set titulo=%s, texto=%s, link=%s, imagem_url=%s, cor=%s,
                 posicao=%s, inicio=%s, fim=%s, ativo=%s, atualizado_em=now()
                 where id=%s""",
-             (d.get("titulo", antes["titulo"]), d.get("texto", antes["texto"]),
-              d.get("link", antes["link"]), d.get("imagem_url", antes["imagem_url"]),
-              d.get("cor", antes["cor"]), d.get("posicao", antes["posicao"]),
-              d.get("inicio") or None, d.get("fim") or None,
+             (campo("titulo", antes["titulo"]), campo("texto", antes["texto"]),
+              campo("link", antes["link"]), campo("imagem_url", antes["imagem_url"]),
+              campo("cor", antes["cor"]), pos_nova,
+              campo("inicio", antes["inicio"]), campo("fim", antes["fim"]),
               d.get("ativo", antes["ativo"]), bid))
     auditar("editar", "banner", bid, antes, d)
     db().commit()
