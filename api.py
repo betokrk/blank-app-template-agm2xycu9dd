@@ -233,13 +233,32 @@ def pessoas():
         (busca, p, limite)))
 
 
+def _data_iso(v):
+    """Data em AAAA-MM-DD, nunca no formato de e-mail (Mon, 30 Nov 2026...).
+
+    O PostgreSQL devolve `date` como objeto de data e o jsonify transformava
+    em "Mon, 30 Nov 2026 00:00:00 GMT". O app comparava isso com texto
+    (inicio <= '2026-11-30') e a comparação dava falso: banner cadastrado
+    com data de início simplesmente NÃO aparecia.
+    """
+    if v is None:
+        return None
+    try:
+        return v.isoformat()[:10]
+    except Exception:
+        return str(v)[:10]
+
+
 @app.get("/api/banners")
 def banners():
-    # devolve também período e métricas: o app precisa do período para nao
-    # mostrar banner fora da vigência e das impressões para o painel
-    return jsonify(consultar(
+    # devolve período e métricas; datas SEMPRE em ISO (ver _data_iso)
+    linhas = consultar(
         "select id, titulo, texto, link, imagem_url, cor, posicao, inicio, fim, "
-        "ativo, impressoes, cliques from vw_banner_ativo"))
+        "ativo, impressoes, cliques from vw_banner_ativo")
+    for r in linhas:
+        r["inicio"] = _data_iso(r.get("inicio"))
+        r["fim"] = _data_iso(r.get("fim"))
+    return jsonify(linhas)
 
 
 @app.post("/api/banner/<int:bid>/clique")
@@ -497,8 +516,13 @@ def admin_visao():
 @app.get("/api/admin/banners")
 @exige(*PAPEIS_ESCRITA)
 def admin_banners():
-    return jsonify(consultar(
-        "select * from banner order by posicao, id"))
+    linhas = consultar("select * from banner order by posicao, id")
+    for r in linhas:
+        r["inicio"] = _data_iso(r.get("inicio"))
+        r["fim"] = _data_iso(r.get("fim"))
+        r["criado_em"] = str(r.get("criado_em") or "")[:19]
+        r["atualizado_em"] = str(r.get("atualizado_em") or "")[:19]
+    return jsonify(linhas)
 
 
 @app.post("/api/admin/banners")
