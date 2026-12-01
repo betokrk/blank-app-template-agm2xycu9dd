@@ -1,7 +1,7 @@
 {
   "id": "/",
-  "name": "Freio do Proprietário",
-  "short_name": "Freio",
+  "name": "Proprietario.net",
+  "short_name": "Proprietario.net",
   "description": "Rankings, provas, resultados, cavalos e ginetes do Freio do Proprietário.",
   "start_url": "/",
   "scope": "/",
