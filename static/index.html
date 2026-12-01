@@ -3718,7 +3718,7 @@ function rodapeHTML() {
         <h4>Privacidade</h4>
         <p>Contato de anunciante protegido. Dados pessoais mínimos. Política de correção e exclusão na área do usuário.</p>
         <p class="mini">Ciclo ${esc(S.cicloAtivo)}${dataCarga() ? ' · dados de ' + dataCarga() : ''}</p>
-        <p class="mini fraco" title="Versão do site">versão 2026-12-01 18:22 · 881f35e</p>
+        <p class="mini fraco" title="Versão do site">versão 2026-12-01 18:30 · 15477a1</p>
       </div>
     </div>
   </div></footer>`;
@@ -17037,8 +17037,9 @@ const Instalar = (() => {
 
   function atualizarBotao() {
     const b = document.getElementById('btnInstalarApp');
-    if (!b) return;
-    b.hidden = !evento;
+    const ou = document.getElementById('instOu');
+    if (b) b.hidden = !evento;
+    if (ou) ou.hidden = !evento;
   }
 
   /* ---- desenhos do passo a passo (SVG, sem imagem externa) ---- */
@@ -17072,6 +17073,14 @@ const Instalar = (() => {
       </div>
       <button type="button" class="inst-x" id="btnFecharInstalar" aria-label="Fechar">${svgFechar}</button>
     </div>
+    ${and ? `
+    ${'' /* Android: um toque instala de verdade (prompt do sistema). O
+           botao SEMPRE existe no HTML, escondido, porque o Chrome avisa
+           que da para instalar DEPOIS de a tela ter sido montada -
+           nascer condicionado ao evento deixava o Android sem botao. */}
+    <button type="button" class="btn inst-toque" id="btnInstalarApp" hidden>Instalar o APP do Proprietario.NET</button>
+    <div class="inst-ou" id="instOu" hidden><span>ou, se o botão não aparecer:</span></div>
+    ` : ''}
     <button type="button" class="btn inst-veja" id="btnVejaInstalar">Veja como Instalar o APP do Proprietario.NET</button>
     <div class="inst-corpo" id="instCorpo" hidden>
       ${passos}
@@ -17089,6 +17098,26 @@ const Instalar = (() => {
     const corpo = document.getElementById('instCorpo');
     const btnVeja = document.getElementById('btnVejaInstalar');
     if (btnVeja && corpo) btnVeja.onclick = () => { corpo.hidden = !corpo.hidden; };
+
+    /* Android: um toque abre o aviso de instalacao do proprio sistema.
+       Se o aparelho aceitar, marcamos como visto. Se recusar, o passo a
+       passo continua ali embaixo, para ninguem ficar sem caminho. */
+    const btnToque = document.getElementById('btnInstalarApp');
+    if (btnToque) btnToque.onclick = async () => {
+      if (!evento) {
+        if (corpo) corpo.hidden = false;
+        if (btnVeja) btnVeja.scrollIntoView({ block: 'nearest' });
+        return;
+      }
+      try {
+        evento.prompt();
+        const r = await evento.userChoice;
+        if (r && r.outcome === 'accepted') { marcarVisto(); alvo.hidden = true; alvo.innerHTML = ''; }
+      } catch (e) {}
+      evento = null;
+      atualizarBotao();
+    };
+    atualizarBotao();
     const bx = document.getElementById('btnFecharInstalar');
     if (bx) bx.onclick = (e) => {
       e.stopPropagation();
@@ -17122,6 +17151,20 @@ const Instalar = (() => {
   width:100%;margin:10px 0 0;font-size:13.5px;font-weight:700;
   padding:11px 12px;line-height:1.25;white-space:normal;
 }
+/* Android: o botao que instala num toque - mais forte que o de tutorial */
+.convite-app .inst-toque{
+  width:100%;margin:10px 0 0;font-size:14px;font-weight:800;
+  padding:13px 12px;line-height:1.25;white-space:normal;
+  letter-spacing:.2px;
+}
+.convite-app .inst-ou{
+  display:flex;align-items:center;gap:8px;margin:9px 2px 0;
+  font-size:11.5px;color:#7b8a9c;text-transform:uppercase;letter-spacing:.06em;
+}
+.convite-app .inst-ou::before,.convite-app .inst-ou::after{
+  content:'';flex:1;height:1px;background:#e3e7ec;
+}
+.convite-app .inst-veja + .inst-corpo{margin-top:4px}
 .convite-app .inst-x{
   flex:0 0 auto;width:30px;height:30px;border:0;border-radius:50%;
   background:#eef2f7;color:#5b6b7d;display:grid;place-items:center;cursor:pointer;
