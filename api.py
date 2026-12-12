@@ -343,13 +343,95 @@ def admin_config_salvar():
 
 @app.post("/api/visita")
 def visita():
+    """Registra UMA visita.
+
+    Toda a decisão do que conta fica no servidor (analytics.py): robô,
+    cliente HTTP e a própria equipe logada não entram. O navegador manda o
+    id anônimo do visitante e a página; nada de IP, nome ou e-mail vai para
+    a tabela.
+    """
+    import analytics as an
+
     d = request.get_json(silent=True) or {}
-    pagina = str(d.get("pagina", "inicio"))[:60]
-    executar("""
-        insert into visita_dia (dia, pagina, visitas) values (current_date, %s, 1)
-        on conflict (dia, pagina) do update set visitas = visita_dia.visitas + 1""", (pagina,))
-    db().commit()
-    return jsonify(ok=True)
+    pagina = re.sub(r"[^a-zA-Z0-9/_-]", "", str(d.get("pagina", "inicio")))[:60] or "inicio"
+    ua = request.headers.get("User-Agent", "")
+    papel = ""
+    try:
+        atual = usuario_atual()
+        papel = (atual or {}).get("papel") or ""
+    except Exception:
+        papel = ""
+
+    # ROBÔ NÃO ENTRA NO NÚMERO, mas fica REGISTRADO com a marca.
+    # Assim a tela sabe dizer quanto foi descartado ("o Google passou aqui
+    # 40 vezes hoje") em vez de mostrar zero para sempre. Todas as consultas
+    # de audiência filtram `not eh_robo`.
+    robo = an.eh_robo(ua, papel)
+
+    if robo:
+        try:
+            executar("""
+                insert into visita_evento (pagina, origem, dispositivo, navegador,
+                                           papel, eh_robo, ua)
+                values (%s, %s, %s, %s, %s, true, %s)""",
+                     (pagina, (request.headers.get("Referer", "") or "")[:40],
+                      an.classificar_dispositivo(ua), an.classificar_navegador(ua),
+                      papel or "", ua[:300]))
+            db().commit()
+        except Exception:
+            try:
+                db().rollback()
+            except Exception:
+                pass
+        return jsonify(ok=True, contado=False, motivo="robo")
+
+    visitante = re.sub(r"[^A-Za-z0-9_-]", "", str(d.get("visitante") or ""))[:40]
+    ip = (request.headers.get("X-Forwarded-For", "").split(",")[0].strip()
+          or request.remote_addr or "")
+    sal = os.environ.get("ANALYTICS_SAL") or "portal-freio"
+    iph = an.hash_ip(ip, sal)
+
+    # mesma pessoa com armazenamento bloqueado: o hash do IP segura a contagem
+    if not visitante:
+        visitante = "ip-" + iph[:16]
+
+    host_proprio = (request.headers.get("Host", "") or "").split(":")[0].lower()
+    origem = an.classificar_origem(
+        request.headers.get("Referer", "") or d.get("referrer") or "",
+        str(d.get("utm") or ""), host_proprio)
+
+    # sessão: 30 minutos de silêncio abrem outra
+    sessao = str(d.get("sessao") or "")[:40]
+    agora = datetime.now()
+    try:
+        ultimo = consultar("""
+            select quando from visita_evento
+             where visitante = %s order by quando desc limit 1""", (visitante,), um=True)
+        iso = ultimo["quando"].isoformat() if ultimo else ""
+    except Exception:
+        iso = ""
+    if not sessao or not an.sessao_do_visitante(iso, agora):
+        sessao = secrets.token_hex(8)
+
+    try:
+        executar("""
+            insert into visita_evento
+              (pagina, visitante, sessao, origem, utm, dispositivo, navegador,
+               papel, eh_robo, ip_hash, ua)
+            values (%s,%s,%s,%s,%s,%s,%s,%s,false,%s,%s)""",
+                 (pagina, visitante, sessao, origem, (str(d.get("utm") or "")[:40] or None),
+                  an.classificar_dispositivo(ua, str(d.get("largura") or "")),
+                  an.classificar_navegador(ua), papel or "visitante", iph, ua[:300]))
+        db().commit()
+    except Exception as e:
+        try:
+            db().rollback()
+        except Exception:
+            pass
+        print("[analytics] falhou ao gravar visita:", e, flush=True)
+        return jsonify(ok=True, contado=False, motivo="erro"), 200
+
+    return jsonify(ok=True, contado=True, sessao=sessao)
 
 
 # --------------------------------------------------------------------- login
@@ -627,16 +709,139 @@ def admin_banner_apagar(bid):
 @app.get("/api/admin/analytics")
 @exige(*PAPEIS_ESCRITA)
 def admin_analytics():
+    """Relatório de audiência, com o MESMO recorte em todos os números.
+
+    Filtros (query string):
+      periodo   hoje | 7 | 30 | 90 | 365     (padrão 30)
+      de, ate    AAAA-MM-DD (substitui o periodo)
+      pagina     uma página específica
+      origem     uma origem específica
+      aparelho   celular | tablet | desktop
+      robos      1 traz TAMBÉM os robôs (padrão: fora)
+    """
+    import analytics as an
+
+    periodo = request.args.get("periodo", "30")
+    de = request.args.get("de", "") or ""
+    ate = request.args.get("ate", "") or ""
+    d0, d1 = an.intervalo(periodo, de, ate)
+
+    filtros = ["dia between %s and %s"]
+    valores = [d0, d1]
+    if request.args.get("robos") not in ("1", "true", "sim"):
+        filtros.append("not eh_robo")
+    for campo in ("pagina", "origem", "dispositivo"):
+        # "+" na query é ESPAÇO; sem trocar, o filtro "Busca: Google" chega
+        # como "Busca:+Google" e não acha nada.
+        v = (request.args.get(campo) or "").replace("+", " ").strip()
+        if v:
+            filtros.append(f"{campo} = %s")
+            valores.append(v)
+    onde = " and ".join(filtros)
+    V = tuple(valores)
+
+    def q(sql, extra=()):
+        return consultar(sql, V + tuple(extra))
+
+    resumo = consultar(f"""
+        select count(*)::int                                    as pageviews,
+               count(distinct visitante)::int                    as visitantes,
+               count(distinct sessao)::int                       as sessoes,
+               count(distinct dia)::int                          as dias
+          from visita_evento where {onde}""", V, um=True) or {}
+
+    # VISITANTES NOVOS: a primeira visita da pessoa no portal caiu dentro
+    # do recorte. O recorte de filtros vale para quem aparece na lista.
+    novos = consultar(f"""
+        select count(*)::int as n from (
+          select visitante from visita_evento
+           where {onde} and visitante is not null
+             and visitante not in (
+               select distinct visitante from visita_evento
+                where quando < %s::date and not eh_robo and visitante is not null)
+           group by visitante) t""", V + (d0,), um=True) or {}
+
+    serie = q(f"""
+        select to_char(dia,'YYYY-MM-DD') as dia, count(*)::int as pageviews,
+               count(distinct visitante)::int as visitantes
+          from visita_evento where {onde}
+         group by dia order by dia""")
+
+    paginas = q(f"""
+        select pagina, count(*)::int as pageviews,
+               count(distinct visitante)::int as visitantes
+          from visita_evento where {onde}
+         group by pagina order by pageviews desc limit 40""")
+
+    origens = q(f"""
+        select coalesce(nullif(origem,''),'Direto') as origem,
+               count(*)::int as pageviews,
+               count(distinct visitante)::int as visitantes
+          from visita_evento where {onde}
+         group by 1 order by visitantes desc limit 40""")
+
+    aparelhos = q(f"""
+        select coalesce(dispositivo,'desconhecido') as dispositivo, count(*)::int as pageviews
+          from visita_evento where {onde} group by 1 order by pageviews desc""")
+
+    navegadores = q(f"""
+        select coalesce(navegador,'Outro') as navegador, count(*)::int as pageviews
+          from visita_evento where {onde} group by 1 order by pageviews desc limit 12""")
+
+    # hora do dia (fuso de Brasília) — mostra quando o público entra
+    horas = q(f"""
+        select extract(hour from (quando at time zone 'America/Sao_Paulo'))::int as hora,
+               count(*)::int as pageviews
+          from visita_evento where {onde} group by 1 order by 1""")
+
+    # quantos voltaram: visitante com mais de um dia distinto no recorte
+    recorrentes = q(f"""
+        select count(*)::int as n from (
+          select visitante from visita_evento where {onde}
+           group by visitante having count(distinct dia) > 1) t""", ())
+    rec = (recorrentes[0]["n"] if recorrentes else 0)
+
+    robo_n = consultar("""
+        select count(*)::int as n from visita_evento
+         where dia between %s and %s and eh_robo""", (d0, d1), um=True) or {}
+    # separa por tipo, para a tela explicar o que foi barrado
+    robo_tipos = consultar("""
+        select case
+                 when ua ilike '%%whatsapp%%' then 'WhatsApp (prévia de link)'
+                 when ua ilike '%%facebook%%' then 'Facebook (prévia de link)'
+                 when ua ilike '%%googlebot%%' or ua ilike '%%google%%' then 'Google'
+                 when ua ilike '%%bing%%' then 'Bing'
+                 when ua ilike '%%headless%%' or ua ilike '%%puppeteer%%'
+                   or ua ilike '%%playwright%%' then 'Teste automatizado'
+                 when ua ilike '%%curl%%' or ua ilike '%%python%%'
+                   or ua ilike '%%wget%%' or ua ilike '%%http%%' then 'Cliente HTTP / script'
+                 else 'Outra automação' end as tipo,
+               count(*)::int as n
+          from visita_evento
+         where dia between %s and %s and eh_robo
+         group by 1 order by n desc limit 8""", (d0, d1))
+
+    buscas = consultar("""
+        select termo, count(*)::int as n from busca_log
+         where dia between %s and %s group by termo order by n desc limit 15""", (d0, d1))
+
     return jsonify({
-        "dias": consultar("""
-            select dia, sum(visitas)::int as visitas from visita_dia
-             where dia >= current_date - interval '14 days'
-             group by dia order by dia"""),
-        "paginas": consultar("select * from vw_analytics_pagina limit 10"),
-        "buscas": consultar("""
-            select termo, count(*)::int as n from busca_log
-             where dia >= current_date - interval '30 days'
-             group by termo order by n desc limit 10"""),
+        "periodo": {"de": str(d0), "ate": str(d1)},
+        "resumo": {
+            "pageviews": resumo.get("pageviews", 0),
+            "visitantes": resumo.get("visitantes", 0),
+            "sessoes": resumo.get("sessoes", 0),
+            "novos": novos.get("n", 0),
+            "recorrentes": rec,
+            "dias": resumo.get("dias", 0),
+            "robos_ignorados": robo_n.get("n", 0),
+            "robos_tipos": robo_tipos,
+            "paginas_por_visita": round(
+                (resumo.get("pageviews", 0) or 0) / (resumo.get("sessoes", 0) or 1), 2),
+        },
+        "serie": serie, "paginas": paginas, "origens": origens,
+        "aparelhos": aparelhos, "navegadores": navegadores, "horas": horas,
+        "buscas": buscas,
     })
 
 

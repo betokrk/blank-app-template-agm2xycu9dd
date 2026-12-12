@@ -843,9 +843,57 @@ function sincronizarDados(imediato) {
 
 /* ---------- visita e busca contabilizadas no servidor ---------- */
 
+/* ID ANÔNIMO DO VISITANTE.
+   Aleatório, criado uma vez neste navegador e guardado aqui. Não é login,
+   não é e-mail, não é impressão digital: é só um número para a mesma
+   pessoa não virar dez usuários ao andar pelo portal. Se o navegador
+   bloquear o armazenamento, o servidor reconhece o aparelho pelo hash do
+   IP — também anônimo. */
+const CHAVE_VISITANTE = 'portal-freio-visitante';
+const VISITANTE = (() => {
+  try {
+    let v = Store.get(CHAVE_VISITANTE, '');
+    if (!v) {
+      const aleat = (window.crypto && window.crypto.randomUUID)
+        ? window.crypto.randomUUID().replace(/-/g, '')
+        : String(Date.now()) + Math.random().toString(36).slice(2);
+      v = 'v' + aleat.slice(0, 24);
+      Store.set(CHAVE_VISITANTE, v);
+    }
+    return v;
+  } catch (e) { return ''; }
+})();
+
+/* a sessão de navegação: 30 min de silêncio abrem outra, como no servidor */
+const CHAVE_SESSAO_AN = 'portal-freio-sessao-an';
+function sessaoAnalytics() {
+  try {
+    const agora = Date.now();
+    const g = Store.get(CHAVE_SESSAO_AN, null) || {};
+    if (g.id && g.em && (agora - g.em) < 30 * 60 * 1000) {
+      Store.set(CHAVE_SESSAO_AN, { id: g.id, em: agora });
+      return g.id;
+    }
+    const id = 's' + String(agora) + Math.random().toString(36).slice(2, 8);
+    Store.set(CHAVE_SESSAO_AN, { id, em: agora });
+    return id;
+  } catch (e) { return ''; }
+}
+
 function registrarVisitaServidor(pagina) {
   if (!apiDisponivel()) return;
-  api('/visita', { method: 'POST', body: JSON.stringify({ pagina }) }).catch(() => {});
+  const p = new URLSearchParams(location.search);
+  api('/visita', {
+    method: 'POST',
+    body: JSON.stringify({
+      pagina: String(pagina || 'inicio').slice(0, 60),
+      visitante: VISITANTE,
+      sessao: sessaoAnalytics(),
+      referrer: document.referrer || '',
+      utm: p.get('utm_source') || p.get('utm_campaign') || '',
+      largura: String(window.innerWidth || '')
+    })
+  }).catch(() => {});
 }
 
 function registrarBuscaServidor(termo) {
@@ -876,10 +924,15 @@ async function salvarConfigServidor(dados) {
 
 /* ---------- analytics do servidor ---------- */
 
-async function carregarAnalyticsServidor() {
+async function carregarAnalyticsServidor(filtro) {
   if (!apiDisponivel()) return null;
-  try { return await api('/admin/analytics'); }
-  catch (e) { return null; }
+  try {
+    const q = new URLSearchParams();
+    const f = filtro || {};
+    Object.keys(f).forEach(k => { if (f[k]) q.set(k, f[k]); });
+    const rota = '/admin/analytics' + (q.toString() ? '?' + q.toString() : '');
+    return await api(rota);
+  } catch (e) { return null; }
 }
 
 /* ---------- login real ---------- */
@@ -3081,6 +3134,31 @@ table.tab-comp-final td .mini{margin-top:1px}
 .ms-val{font-family:Georgia,serif;font-size:13px;font-weight:700;color:var(--azul);flex:0 0 auto;font-variant-numeric:tabular-nums}
 
 /* ---------- analytics ---------- */
+/* ---------- analytics: filtros e barras horizontais ---------- */
+.an-filtros{background:var(--papel);border:1px solid var(--linha);border-radius:11px;
+  padding:11px 13px;margin-bottom:14px;display:flex;flex-direction:column;gap:8px}
+.an-filtros .chips{display:flex;flex-wrap:wrap;gap:6px}
+.an-lin{display:flex;align-items:center;gap:10px;padding:6px 2px;color:inherit;
+  text-decoration:none;border-radius:6px}
+.an-lin:hover{background:rgba(20,42,68,.04)}
+.an-lin .an-nome{flex:0 0 40%;min-width:0;font-size:13px;overflow:hidden;
+  text-overflow:ellipsis;white-space:nowrap}
+.an-lin .an-trilha{flex:1;height:8px;background:#eceff3;border-radius:5px;overflow:hidden;min-width:0}
+.an-lin .an-trilha i{display:block;height:100%;border-radius:5px;
+  background:linear-gradient(90deg,#2b5480,#377d47)}
+.an-lin .an-num{flex:0 0 auto;font:700 13px/1 -apple-system,sans-serif;
+  font-variant-numeric:tabular-nums;color:var(--azul);min-width:38px;text-align:right}
+.an-robo-lista{display:flex;flex-direction:column;gap:3px;padding:6px 0 2px 2px}
+.an-robo-lista span{display:flex;justify-content:space-between;gap:10px}
+.an-horas{display:flex;align-items:flex-end;gap:2px;height:95px;padding-top:6px}
+.an-h{flex:1;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;
+  height:100%;gap:2px;min-width:0}
+.an-h i{display:block;width:100%;background:#2b5480;border-radius:2px 2px 0 0;min-height:1px}
+.an-h span{font-size:7.5px;color:#a89e8c;font-variant-numeric:tabular-nums}
+@media (max-width:600px){
+  .an-lin .an-nome{flex:0 0 45%}
+  .an-horas{height:74px}
+}
 .an-barras{display:flex;align-items:flex-end;gap:4px;height:130px;padding-top:14px;min-width:0}
 .an-col{flex:1;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;height:100%;min-width:0;position:relative}
 .an-v{font-size:9.5px;color:var(--texto-fraco);font-variant-numeric:tabular-nums;margin-bottom:2px}
@@ -3778,7 +3856,7 @@ function rodapeHTML() {
         <h4>Privacidade</h4>
         <p>Contato de anunciante protegido. Dados pessoais mínimos. Política de correção e exclusão na área do usuário.</p>
         <p class="mini">Ciclo ${esc(S.cicloAtivo)}${dataCarga() ? ' · dados de ' + dataCarga() : ''}</p>
-        <p class="mini fraco" title="Versão do site">versão 2026-12-12 16:11 · 83314b4</p>
+        <p class="mini fraco" title="Versão do site">versão 2026-12-12 16:39 · ce07872</p>
       </div>
     </div>
   </div></footer>`;
@@ -12272,8 +12350,28 @@ function analyticsBusca(termo) {
 }
 
 function adAnalytics() {
-  if (!S.analytics || !S.analytics.remoto) if (typeof apiDisponivel === 'function' && apiDisponivel() && typeof carregarAnalyticsServidor === 'function') {
-    carregarAnalyticsServidor().then(d => {
+  /* FILTROS DA TELA: período, página, origem e aparelho vêm da URL e são
+     mandados ao servidor, que devolve todos os números no MESMO recorte.
+     Sem isso a tela somava tudo e não dava para perguntar "de onde vieram
+     os que entraram esta semana". */
+  const p = lerHash().params || {};
+  const desq = (v) => String(v == null ? '' : v).replace(/\+/g, ' ').trim();
+  window.ANALYTICS_FILTRO = {
+    periodo: p.periodo || '30',
+    de: p.de || '', ate: p.ate || '',
+    pagina: desq(p.pagina), origem: desq(p.origem),
+    dispositivo: desq(p.dispositivo), robos: p.robos || ''
+  };
+  const CHAVE_F = JSON.stringify(window.ANALYTICS_FILTRO);
+  /* recarrega quando o filtro muda (o cache é por recorte) */
+  S.analytics = S.analytics || {};
+  if (S.analytics._filtro !== CHAVE_F) {
+    S.analytics.remoto = null;
+    S.analytics._filtro = CHAVE_F;
+  }
+  if (!S.analytics.remoto && typeof apiDisponivel === 'function' && apiDisponivel() && typeof carregarAnalyticsServidor === 'function') {
+    const alvo = window.ANALYTICS_FILTRO;
+    carregarAnalyticsServidor(alvo).then(d => {
       if (d && lerHash().sub === 'analytics') {
         S.analytics = S.analytics || {};
         S.analytics.remoto = d;
@@ -12649,63 +12747,143 @@ function aplicarIcone(valor, letra) {
 /* Analytics quando o portal está publicado: os números vêm do banco,
    contados no servidor — visitante real, não só este navegador. */
 function corpoAnalyticsRemoto(d) {
-  const dias = (d.dias || []).map(x => ({ dia: String(x.dia).slice(0, 10), visitas: Number(x.visitas) }));
-  const total = dias.reduce((a, x) => a + x.visitas, 0);
-  const hoje = dias.length ? dias[dias.length - 1].visitas : 0;
-  const maxV = Math.max(1, ...dias.map(x => x.visitas));
+  const R = d.resumo || {};
+  const periodo = d.periodo || {};
+  const filtro = window.ANALYTICS_FILTRO || {};
+  const serie = (d.serie || []).map(x => ({ dia: String(x.dia).slice(0, 10),
+    pageviews: Number(x.pageviews || 0), visitantes: Number(x.visitantes || 0) }));
+  const maxV = Math.max(1, ...serie.map(x => x.pageviews));
   const rot = (s) => { const [, m, dd] = s.split('-'); return dd + '/' + m; };
+
+  /* soma dos filtros = o mesmo recorte em TODOS os cartões */
+  const q = (extra) => Object.assign({}, filtro, extra || {});
+  /* URL do filtro. `encodeURIComponent` no valor inteiro: o
+     URLSearchParams já codifica o "+" do nome ("Busca: Google" chega como
+     "Busca: Google" e não "Busca:+Google", que é o que fazia o filtro
+     devolver zero). */
+  const link = (extra) => {
+    const p = new URLSearchParams();
+    Object.entries(q(extra)).forEach(([k, v]) => { if (v) p.set(k, v); });
+    const qs = [];
+    p.forEach((v, k) => qs.push(encodeURIComponent(k) + '=' + encodeURIComponent(v)));
+    return '#/admin/analytics' + (qs.length ? '?' + qs.join('&') : '');
+  };
+  const chipPeriodo = (v, r) => `<a class="chip ${String(filtro.periodo || '30') === String(v) ? 'on' : ''}" href="${link({ periodo: v, de: '', ate: '' })}">${r}</a>`;
+
+  const lista = (arr, campo, valor, extra, vazioTxt) => {
+    const max = Math.max(1, ...arr.map(x => Number(x[valor] || 0)));
+    return arr.length ? arr.map(x => `
+      <a class="an-lin" href="${link(extra(x))}" title="Filtrar por ${esc(String(x[campo] || '—'))}">
+        <span class="an-nome">${esc(String(x[campo] || '—'))}</span>
+        <span class="an-trilha"><i style="width:${Math.round(Number(x[valor] || 0) / max * 100)}%"></i></span>
+        <span class="an-num">${num(Number(x[valor] || 0))}</span>
+      </a>`).join('') : `<p class="mini fraco">${vazioTxt || 'Sem dados no período.'}</p>`;
+  };
+
+  const pct = (a, b) => (!b ? '0%' : Math.round(a / b * 100) + '%');
+
   return `
-  <div class="aviso aviso-info mini mb">Números contados no <b>servidor</b> — valem para todos os visitantes.</div>
-  <div class="grid g-kpi mb">
-    ${kpi(total, 'Visitas', 'últimos 14 dias')}
-    ${kpi(hoje, 'Hoje', 'visitas')}
-    ${kpi((d.paginas || []).length, 'Páginas', 'com acesso')}
-    ${kpi((d.buscas || []).reduce((a, x) => a + Number(x.n || 0), 0), 'Buscas', 'registradas')}
+  <div class="an-filtros">
+    <div class="chips">
+      ${chipPeriodo('hoje', 'Hoje')}
+      ${chipPeriodo('7', '7 dias')}
+      ${chipPeriodo('30', '30 dias')}
+      ${chipPeriodo('90', '90 dias')}
+      ${chipPeriodo('365', '1 ano')}
+    </div>
+    <div class="mini fraco">
+      Período: <b>${dataBR(periodo.de)} a ${dataBR(periodo.ate)}</b>
+      ${filtro.pagina ? ` · página: <b>${esc(filtro.pagina)}</b> <a href="${link({ pagina: '' })}">remover</a>` : ''}
+      ${filtro.origem ? ` · origem: <b>${esc(filtro.origem)}</b> <a href="${link({ origem: '' })}">remover</a>` : ''}
+      ${filtro.dispositivo ? ` · aparelho: <b>${esc(filtro.dispositivo)}</b> <a href="${link({ dispositivo: '' })}">remover</a>` : ''}
+    </div>
   </div>
+
+  <div class="grid g-kpi mb">
+    ${kpi(num(R.visitantes || 0), 'Usuários únicos', 'pessoas no período')}
+    ${kpi(num(R.pageviews || 0), 'Páginas vistas', 'pageviews')}
+    ${kpi(num(R.novos || 0), 'Novos', 'primeira visita aqui')}
+    ${kpi(num(R.recorrentes || 0), 'Voltaram', 'em mais de um dia')}
+    ${kpi(num(R.sessoes || 0), 'Sessões', '30 min de pausa separa')}
+    ${kpi(String(R.paginas_por_visita || 0).replace('.', ','), 'Páginas por sessão', 'quanto exploram')}
+  </div>
+
   <div class="card">
-    <h3>Visitas por dia</h3>
-    ${dias.length ? `<div class="an-barras">
-      ${dias.map(x => `<div class="an-col" title="${x.dia}: ${x.visitas}">
-        <span class="an-v">${x.visitas}</span>
-        <div class="an-bar" style="height:${Math.round((x.visitas / maxV) * 100)}%"></div>
+    <div class="linha entre">
+      <h3>Páginas vistas e usuários por dia</h3>
+      <span class="mini fraco">barra = páginas · número em cima = usuários</span>
+    </div>
+    ${serie.length ? `<div class="an-barras">
+      ${serie.map(x => `<div class="an-col" title="${x.dia}: ${x.pageviews} página(s), ${x.visitantes} usuário(s)">
+        <span class="an-v">${x.visitantes}</span>
+        <div class="an-bar" style="height:${Math.round((x.pageviews / maxV) * 100)}%"></div>
         <span class="an-d">${rot(x.dia)}</span>
       </div>`).join('')}
-    </div>` : '<p class="mini fraco">Ainda sem visitas registradas.</p>'}
+    </div>` : vazio('Ainda sem visitas registradas neste período.')}
   </div>
+
   <div class="grid g2 mt">
     <div class="card">
-      <h3>Páginas mais vistas</h3>
-      ${(d.paginas || []).length ? d.paginas.map(p => `<div class="rk">
-        <span class="quem"><b>${esc(p.pagina === 'inicio' ? 'Início' : p.pagina)}</b></span>
-        <span class="n">${num(p.visitas)}</span></div>`).join('')
-        : '<p class="mini fraco">Sem dados.</p>'}
+      <h3>De onde vêm as visitas</h3>
+      <p class="mini fraco" style="margin-top:-6px">Clique numa origem para filtrar tudo por ela.</p>
+      ${lista(d.origens || [], 'origem', 'visitantes', x => ({ origem: x.origem }),
+        'Sem origem registrada no período.')}
     </div>
     <div class="card">
-      <h3>O que as pessoas buscam</h3>
-      ${(d.buscas || []).length ? d.buscas.map(b => `<div class="rk">
-        <span class="quem"><b>${esc(b.termo)}</b></span><span class="n">${num(b.n)}</span></div>`).join('')
-        : '<p class="mini fraco">Nenhuma busca ainda.</p>'}
+      <h3>Páginas mais vistas</h3>
+      <p class="mini fraco" style="margin-top:-6px">Clique numa página para filtrar tudo por ela.</p>
+      ${lista(d.paginas || [], 'pagina', 'pageviews', x => ({ pagina: x.pagina }),
+        'Sem páginas no período.')}
+    </div>
+  </div>
+
+  <div class="grid g3 mt">
+    <div class="card">
+      <h3>Aparelho</h3>
+      ${lista(d.aparelhos || [], 'dispositivo', 'pageviews', x => ({ dispositivo: x.dispositivo }))}
+    </div>
+    <div class="card">
+      <h3>Navegador</h3>
+      ${lista(d.navegadores || [], 'navegador', 'pageviews', () => ({}))}
+    </div>
+    <div class="card">
+      <h3>Hora do dia</h3>
+      ${(d.horas || []).length ? (() => {
+        const h = d.horas.slice();
+        const max = Math.max(1, ...h.map(x => Number(x.pageviews || 0)));
+        return `<div class="an-horas">${h.map(x => `
+          <div class="an-h" title="${String(x.hora).padStart(2,'0')}h: ${x.pageviews}">
+            <i style="height:${Math.round(Number(x.pageviews || 0) / max * 100)}%"></i>
+            <span>${String(x.hora).padStart(2,'0')}</span>
+          </div>`).join('')}</div>`;
+      })() : '<p class="mini fraco">Sem dados.</p>'}
+    </div>
+  </div>
+
+  <div class="grid g2 mt">
+    <div class="card">
+      <h3>Buscas no portal</h3>
+      ${(d.buscas || []).length ? (d.buscas).map(b => `<div class="rk">
+        <span class="quem"><b>${esc(b.termo)}</b></span>
+        <span class="n">${num(b.n)}</span></div>`).join('')
+        : '<p class="mini fraco">Nenhuma busca registrada no período.</p>'}
+    </div>
+    <div class="card">
+      <h3>O que fica de fora</h3>
+      <div class="fc-check"><span class="fc-rot">Robôs e automações</span>
+        <span class="fc-val"><b>${num(R.robos_ignorados || 0)}</b> visita(s) descartada(s)</span></div>
+      ${(R.robos_tipos || []).length ? `<div class="an-robo-lista">${(R.robos_tipos || []).map(x =>
+        `<span class="mini fraco">${esc(x.tipo)}: <b>${num(x.n)}</b></span>`).join('')}</div>` : ''}
+      <div class="fc-check"><span class="fc-rot">Sua própria equipe</span>
+        <span class="fc-val">não conta (admin e editor logados)</span></div>
+      <div class="fc-check"><span class="fc-rot">Prévia de link</span>
+        <span class="fc-val">não conta (WhatsApp, Facebook, Telegram)</span></div>
+      <p class="mini fraco mt-sm">A decisão é tomada no servidor, olhando quem fez o pedido —
+        o navegador não tem como se declarar humano.</p>
     </div>
   </div>`;
 }
 
-
-/* =====================================================================
-   ID DE INSCRIÇÃO QUE NUNCA COLIDE (29/11)
-
-   O id era montado pelo TAMANHO da lista: `ins-imp-` + (length+1).
-   Ao mesmo tempo, a lista de EXCLUSÕES guarda ids apagados. As duas coisas
-   juntas quebraram a gravação de um jeito silencioso:
-
-     1) 4 fichas apagadas deixaram ins-imp-1263..1266 na lista de exclusões;
-     2) a base voltou para 1262 itens;
-     3) nova ficha => id ins-imp-1263, que JÁ ESTAVA na lista de exclusões;
-     4) `aplicarExclusoes()` apagava a ficha no mesmo instante em que ela
-        era gravada — a tela dizia "gravada" e ela sumia.
-
-   Agora o id é procurado até estar livre: fora das inscrições, fora das
-   exclusões e fora dos resultados.
-   ===================================================================== */
 function idInscricaoLivre(base) {
   const usados = new Set();
   (S.inscricoes || []).forEach(i => usados.add(String(i.id)));
