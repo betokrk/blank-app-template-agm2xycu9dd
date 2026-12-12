@@ -1357,6 +1357,21 @@ function juntarDados(base, guardado) {
       const k = norm(String(c.cidade || '')) + '|' + String(c.data || '');
       oficial.set(k, c.tipo || '');
     });
+    /* LIMPEZA NA LEITURA: o banco ficou com cópias renomeadas da mesma
+       prova ("cal-4-dup-dup…") — 47 delas — e cada uma virava uma etapa a
+       mais no mapa e no contador (86 provas onde há 60). Some da TELA e do
+       que o app reenvia: o registro com marca de correção é cópia, e a
+       repetição por cidade+data+tipo é a mesma prova do calendário. */
+    const vistosCal = new Set();
+    base.calendario = base.calendario.filter(x => {
+      if (!x) return false;
+      if (/-dup(\d*)$/.test(String(x.id || ''))) return false;
+      const k = norm(String(x.cidade || '')) + '|' + String(x.data || '') + '|'
+        + norm(String(x.tipo_abccc || x.subtipo || x.tipo || ''));
+      if (vistosCal.has(k)) return false;
+      vistosCal.add(k);
+      return true;
+    });
     base.calendario = base.calendario.map(x => {
       const daBase = oficial.get(norm(String(x.cidade || '')) + '|' + String(x.data || ''));
       const origem = x.tipo_abccc || x.subtipo || daBase || '';
@@ -3742,7 +3757,7 @@ function rodapeHTML() {
         <h4>Privacidade</h4>
         <p>Contato de anunciante protegido. Dados pessoais mínimos. Política de correção e exclusão na área do usuário.</p>
         <p class="mini">Ciclo ${esc(S.cicloAtivo)}${dataCarga() ? ' · dados de ' + dataCarga() : ''}</p>
-        <p class="mini fraco" title="Versão do site">versão 2026-12-12 14:25 · 422fce7</p>
+        <p class="mini fraco" title="Versão do site">versão 2026-12-12 14:27 · 6973f5c</p>
       </div>
     </div>
   </div></footer>`;
