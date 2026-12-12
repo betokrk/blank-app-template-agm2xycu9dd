@@ -3718,7 +3718,7 @@ function rodapeHTML() {
         <h4>Privacidade</h4>
         <p>Contato de anunciante protegido. Dados pessoais mínimos. Política de correção e exclusão na área do usuário.</p>
         <p class="mini">Ciclo ${esc(S.cicloAtivo)}${dataCarga() ? ' · dados de ' + dataCarga() : ''}</p>
-        <p class="mini fraco" title="Versão do site">versão 2026-12-01 18:37 · 15477a1</p>
+        <p class="mini fraco" title="Versão do site">versão 2026-12-12 11:02 · 9307ffb</p>
       </div>
     </div>
   </div></footer>`;
@@ -7270,6 +7270,31 @@ const GEO_BOX = (() => {
 
 function geoCx() { return GEO_BOX; }
 
+/* Cidade do mapa por nome TOLERANTE.
+   O portal grava "Caxias do Sul"; o calendário da ABCCC, "Caxias Do Sul".
+   Comparar texto exato fazia a prova cadastrada ficar sem coordenada e
+   desaparecer do mapa (nunca apareceu, 01/12). Agora compara sem acento,
+   sem caixa e sem o "do/da/de" do meio. */
+let _cidadesNorm = null;
+function chaveCidade(nome) {
+  return String(nome || '')
+    .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/\b(do|da|de|dos|das)\b/g, ' ')
+    .replace(/[^a-z0-9]+/g, '');
+}
+function cidadeGeo(nome) {
+  if (!_cidadesNorm) {
+    _cidadesNorm = {};
+    Object.keys(GEO_CIDADES).forEach(k => {
+      const ck = chaveCidade(k);
+      if (!_cidadesNorm[ck]) _cidadesNorm[ck] = GEO_CIDADES[k];
+    });
+  }
+  if (GEO_CIDADES[nome]) return GEO_CIDADES[nome];
+  return _cidadesNorm[chaveCidade(nome)] || null;
+}
+
 function geoProj(lat, lon) {
   const c = GEO_BOX;
   /* projeta dentro da área útil (w0 x h0) e desloca pela margem */
@@ -7360,6 +7385,33 @@ const JANELA_MESMA_PROVA = 3;          /* dias: mesma cidade, mesma prova */
    3) Prova cadastrada que não existe no calendário entra como prova
       própria — chave diferente, item separado na lista.
    ===================================================================== */
+/* Qual tipo de prova é este cadastro?
+   Regra: o que está gravado manda, EXCETO quando o registro diz que é do
+   Freio do Proprietário (nome, competição ou "etapa do freio") e está
+   gravado como credenciadora por falta de opção no formulário antigo. */
+function tipoDaProvaDoPortal(e) {
+  const gravado = TIPOS_PROVA.includes(e.tipo) ? e.tipo : '';
+  const txt = norm([e.nome, e.competicao, e.etapa, e.observacao, e.descricao]
+    .filter(Boolean).join(' '));
+  const dizFreio = /\bfreio\b/.test(txt) && !/parafreio/.test(txt);
+  if (dizFreio && (!gravado || gravado === 'credenciadora')) return 'freio';
+
+  /* O CARADOR DA PROVA NÃO DIZ "FREIO" — o nome é só a cidade ("Caxias do
+     Sul"). Nesse caso o que identifica a etapa é ela ter súmula: prova com
+     inscrição e nota lançada é etapa do freio, e não credenciadora. O
+     formulário antigo só oferecia Credenciadora, então toda etapa nascia
+     com esse tipo e sumia do mapa (que é só do freio). */
+  if (!gravado || gravado === 'credenciadora') {
+    const insc = (S.inscricoes || []).filter(i => i.eventoId === e.id);
+    if (insc.length) {
+      const ids = new Set(insc.map(i => i.id));
+      const temNota = (S.notas || []).some(n => ids.has(n.inscricaoId));
+      if (temNota) return 'freio';
+    }
+  }
+  return gravado || 'credenciadora';
+}
+
 function provasDaTemporada(ciclo) {
   const hoje = hojeISO();
 
@@ -7369,7 +7421,12 @@ function provasDaTemporada(ciclo) {
     .map(e => ({
       cidade: e.cidade || e.local || '',
       data: String(e.dataInicio).slice(0, 10),
-      tipo: TIPOS_PROVA.includes(e.tipo) ? e.tipo : 'credenciadora',
+      /* O TIPO ACOMPANHA O CADASTRO, mas o TIPO VAZIO não pode esconder a
+         prova. Antes o campo só oferecia Credenciadora e Final, então toda
+         etapa do Freio cadastrada aqui nascia "credenciadora" e não entrava
+         no mapa (que é só do freio). Se o registro está marcado como prova
+         do freio por qualquer sinal, ele vale como freio. */
+      tipo: tipoDaProvaDoPortal(e),
       eventoId: e.id,
       nome: e.nome || '',
       doPortal: true
@@ -7410,8 +7467,15 @@ function provasDaTemporada(ciclo) {
        dia e a etapa do freio ficava sem link — Bagé, Lagoa Vermelha, Pato
        Branco e Esteio apareciam no mapa como "sem resultado" e não abriam
        na aba Provas. */
+    /* SÓ LIGA A PROVA DO CALENDÁRIO DO MESMO TIPO.
+       Antes o vínculo era só por cidade e data próxima: uma etapa do FREIO
+       cadastrada em Caxias do Sul casava com o freio de AGOSTO/2027 do
+       calendário (mesma cidade, outra data por meses) e a etapa de
+       dezembro sumia do mapa. Agora exige o mesmo tipo e uma distância
+       que faça sentido no calendário. */
     const candidatas = itens.filter(it =>
       norm(it.cidade) === norm(p.cidade)
+      && it.tipo === p.tipo
       && dias(it.data, p.data) <= JANELA_MESMA_PROVA);
 
     if (candidatas.length) {
@@ -7427,9 +7491,10 @@ function provasDaTemporada(ciclo) {
       return;
     }
 
-    /* prova do portal que o calendário não tem: linha própria */
-    const jaExiste = itens.some(it => it.tipo === p.tipo
-      && norm(it.cidade) === norm(p.cidade) && it.eventoId === p.eventoId);
+    /* prova do portal que o calendário não tem: linha própria.
+       A checagem é pelo EVENTO: duas etapas do freio na mesma cidade, em
+       datas diferentes, são duas provas — e nenhuma pode apagar a outra. */
+    const jaExiste = itens.some(it => it.eventoId === p.eventoId);
     if (!jaExiste) itens.push({ ...p });
   });
 
@@ -7516,7 +7581,7 @@ function posicoesDosNomes(provas) {
      reservado. */
   const cidadeDatas = new Map();
   provas.forEach(p => {
-    const k = norm(String(p.cidade || ''));
+    const k = chaveCidade(p.cidade);
     const d = String(p.data).slice(8, 10) + '/' + String(p.data).slice(5, 7);
     if (!cidadeDatas.has(k)) cidadeDatas.set(k, []);
     const arr = cidadeDatas.get(k);
@@ -7536,10 +7601,10 @@ function posicoesDosNomes(provas) {
   const vistas = new Set();
   const postos = [];
   provas.forEach(p => {
-    const k = norm(String(p.cidade || ''));
+    const k = chaveCidade(p.cidade);
     if (vistas.has(k)) return;
     vistas.add(k);
-    const g = GEO_CIDADES[p.cidade];
+    const g = cidadeGeo(p.cidade);
     if (!g) return;
     const [x, y] = geoProj(g.lat, g.lon);
     if (x < 0 || x > CX || y < 0 || y > CY) return;   /* fora do desenho */
@@ -7642,7 +7707,7 @@ function posicoesDosNomes(provas) {
     ocupados.push(escolha.r);
     /* o pino também ocupa espaço, senão dois nomes se encostam por causa dele */
     const longe = Math.abs(escolha.dy) > 8 || Math.abs(escolha.dx) > 12;
-    pos.set(norm(String(p.cidade || '')), { ...escolha, longe, wTxt: w, pinoX: xo, pinoY: yo });
+    pos.set(chaveCidade(p.cidade), { ...escolha, longe, wTxt: w, pinoX: xo, pinoY: yo });
   });
   /* ---- CIDADES GRUDADAS ----
      No aglomerado de Porto Alegre (Esteio, Canoas, Viamão, Imbé, Rolante) os
@@ -7655,7 +7720,7 @@ function posicoesDosNomes(provas) {
   const grudadas = postos.filter(o =>
     postos.some(o2 => o2 !== o && perto(o, o2)) ||
     (() => {
-      const pv = pos.get(norm(String(o.p.cidade || '')));
+      const pv = pos.get(chaveCidade(o.p.cidade));
       if (!pv) return false;
       return temPinoMaisPerto({ x: pv.r.x, y: pv.r.y, w: pv.r.w, h: pv.r.h }, o.x, o.y);
     })());
@@ -7687,7 +7752,7 @@ function posicoesDosNomes(provas) {
       const p = o.p;
       const w = largTextoMapa(p.cidade);
       const txtY = y0 + i * PASSO + ALT_L / 2;     /* linha de base do centro */
-      const k = norm(String(p.cidade || ''));
+      const k = chaveCidade(p.cidade);
       const antigo = pos.get(k) || {};
       pos.set(k, {
         ...antigo,
@@ -7715,9 +7780,14 @@ function pinosDeslocados(provas) {
   const cx = geoCx();
 
   /* agrupa por cidade, preservando a ordem cronológica dentro do grupo */
+  /* AGRUPAR PELA CHAVE TOLERANTE, não pelo texto.
+     "Caxias do Sul" (o que o portal grava) e "Caxias Do Sul" (o que vem do
+     calendário da ABCCC) são a MESMA cidade: agrupadas por texto viravam
+     dois pinos no mesmo ponto, um sem link, escondendo o resultado. Só a
+     grafia da primeira ocorrência é mantida para o rótulo. */
   const grupos = new Map();
   provas.forEach(p => {
-    const k = norm(String(p.cidade || ''));
+    const k = chaveCidade(p.cidade);
     if (!grupos.has(k)) grupos.set(k, []);
     grupos.get(k).push(p);
   });
@@ -7726,7 +7796,7 @@ function pinosDeslocados(provas) {
   const rotulos = [];
   grupos.forEach((lista, chave) => {
     const p0 = lista[0];
-    const g = GEO_CIDADES[p0.cidade];
+    const g = cidadeGeo(p0.cidade);
     if (!g) return;                        /* sem coordenada: não inventa lugar */
     const [x, y] = geoProj(g.lat, g.lon);
     /* cidade fora do recorte do desenho (Brasília/DF, Santa Rita/SP) não
@@ -7773,7 +7843,7 @@ function pinosDeslocados(provas) {
 
 /* ---------------- pino ---------------- */
 function pinoProva(p, i, nCidade, off, comRotulo, lado) {
-  const g = GEO_CIDADES[p.cidade];
+  const g = cidadeGeo(p.cidade);
   if (!g) return '';                      /* sem coordenada: não inventa lugar */
   const [x0, y0] = geoProj(g.lat, g.lon);
   const x = x0 + (off || 0);
@@ -7943,14 +8013,25 @@ function blocoMapa(ciclo) {
   if (!provas.length) return '';
 
   const c = geoCx();
-  const noMapa = provas.filter(p => GEO_CIDADES[p.cidade]);
+  const noMapa = provas.filter(p => cidadeGeo(p.cidade));
   /* cidade com prova mas fora do recorte do desenho (Brasília/DF, Santa Rita
      do Passa Quatro/SP): não pode ficar invisível — vai listada abaixo. */
+  /* UMA LINHA POR PROVA — não uma por entrada.
+     O calendário da ABCCC tem VÁRIAS competições no mesmo dia e cidade
+     (Brasília/03-12: "Credenciadora Mista" e "Freio do Proprietário" são
+     duas provas de verdade) e no mapa do freio só interessa a do freio;
+     antes, sem deduplicar por evento, Brasília aparecia duas vezes na
+     lista de "fora do mapa". */
+  const vistasFora = new Set();
   const foraDoMapa = provas.filter(p => {
-    const g = GEO_CIDADES[p.cidade];
+    const g = cidadeGeo(p.cidade);
     if (!g) return false;
     const [x, y] = geoProj(g.lat, g.lon);
-    return x < 0 || x > c.w || y < 0 || y > c.h;
+    if (!(x < 0 || x > c.w || y < 0 || y > c.h)) return false;
+    const k = (p.eventoId || '') + '|' + chaveCidade(p.cidade) + '|' + p.data;
+    if (vistasFora.has(k)) return false;
+    vistasFora.add(k);
+    return true;
   });
   const feitas = noMapa.filter(p => p.feita);
   const futuras = noMapa.filter(p => !p.feita);
@@ -8156,7 +8237,7 @@ function ligarMapa() {
    do próprio portal (o mesmo das outras telas), com um botão para a agenda. */
 function abrirFichaProva(d) {
   const cidade = d.cidade || '';
-  const uf = (GEO_CIDADES[cidade] || {}).uf || '';
+  const uf = (cidadeGeo(cidade) || {}).uf || '';
   const tipo = NOME_TIPO_PROVA[d.tipo] || 'Prova';
   /* as datas vêm em ISO (aaaa-mm-dd), várias separadas por " · " */
   const datas = String(d.datas || d.data || '').split(' · ').filter(Boolean);
@@ -8849,8 +8930,11 @@ function modalProva(id) {
       </div>
       <div class="linha-form">
         <div class="campo"><label>Tipo</label><select id="prTipo">
-          <option value="credenciadora" ${e && e.tipo === 'credenciadora' ? 'selected' : ''}>Credenciadora</option>
-          <option value="final" ${e && e.tipo === 'final' ? 'selected' : ''}>Final Nacional</option></select></div>
+          ${'' /* A LISTA TEM DE TER TODOS OS TIPOS QUE O SITE MOSTRA. Só havia
+                 Credenciadora e Final, então uma etapa do Freio cadastrada
+                 aqui virava "credenciadora" e desaparecia do mapa e do
+                 contador de etapas do freio (regra do dono, 01/12). */}
+          ${TIPOS_PROVA.map(tp => `<option value="${esc(tp)}" ${e && e.tipo === tp ? 'selected' : ''}>${esc(NOME_TIPO_PROVA[tp] || tp)}</option>`).join('')}</select></div>
         <div class="campo"><label>Núcleo promotor</label><select id="prNucleo">
           <option value="">—</option>
           ${S.nucleos.map(n => `<option value="${n.id}" ${e && e.nucleoId === n.id ? 'selected' : ''}>${esc(n.nome)}</option>`).join('')}</select></div>
