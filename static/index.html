@@ -666,6 +666,23 @@ async function carregarDadosDoServidor() {
          id do pacote inteiro escondia registros do banco. */
       const soLocal = (S[col] || []).filter(x => x && x.id != null && !mapa.has(String(x.id)));
       S[col] = limpos.concat(soLocal);
+      /* O CALENDÁRIO DO SERVIDOR PASSA PELA MESMA LIMPEZA DA LEITURA LOCAL.
+         Sem isto o "-dup" voltava a cada abertura: juntarDados limpava o
+         que vinha do cofre local, mas a carga do servidor anexava as
+         cópias de volta — 111 entradas onde existem 53 provas, e o mapa
+         contava etapa repetida. */
+      if (col === 'calendario') {
+        const vistosCal = new Set();
+        S[col] = S[col].filter(x => {
+          if (!x) return false;
+          if (/-dup(\d*)$/.test(String(x.id || ''))) return false;
+          const k = norm(String(x.cidade || '')) + '|' + String(x.data || '') + '|'
+            + norm(String(x.tipo_abccc || x.subtipo || x.tipo || ''));
+          if (vistosCal.has(k)) return false;
+          vistosCal.add(k);
+          return true;
+        });
+      }
       /* memória do que o SERVIDOR tem (não do que a tela tem): é a base para
          detectar defasagem. Sem isso o app achava que estava em dia com a
          base velha e continuava mostrando menos do que o banco tem. */
@@ -3757,7 +3774,7 @@ function rodapeHTML() {
         <h4>Privacidade</h4>
         <p>Contato de anunciante protegido. Dados pessoais mínimos. Política de correção e exclusão na área do usuário.</p>
         <p class="mini">Ciclo ${esc(S.cicloAtivo)}${dataCarga() ? ' · dados de ' + dataCarga() : ''}</p>
-        <p class="mini fraco" title="Versão do site">versão 2026-12-12 14:27 · 6973f5c</p>
+        <p class="mini fraco" title="Versão do site">versão 2026-12-12 14:29 · 52b5603</p>
       </div>
     </div>
   </div></footer>`;
