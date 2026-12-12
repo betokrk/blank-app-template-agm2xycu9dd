@@ -3734,7 +3734,7 @@ function rodapeHTML() {
         <h4>Privacidade</h4>
         <p>Contato de anunciante protegido. Dados pessoais mínimos. Política de correção e exclusão na área do usuário.</p>
         <p class="mini">Ciclo ${esc(S.cicloAtivo)}${dataCarga() ? ' · dados de ' + dataCarga() : ''}</p>
-        <p class="mini fraco" title="Versão do site">versão 2026-12-12 14:04 · e5cf986</p>
+        <p class="mini fraco" title="Versão do site">versão 2026-12-12 14:17 · 4314463</p>
       </div>
     </div>
   </div></footer>`;
@@ -13064,7 +13064,10 @@ const FICHA_ROTULOS = [
 /* rótulo normalizado: sem acento, e os "|" que o OCR põe no lugar de "I"
    viram "i" — é o que faz "Mangueira ||" voltar a ser Mangueira II. */
 function fichaRotulo(s) {
-  return norm(String(s || '').replace(/[|!]/g, 'i'))
+  /* O OCR não devolve só "|" no lugar de "I": também sai "]" e "}" (visto
+     na ficha do Istelio: "Mangueira |]" = Mangueira II) e "1" solto. Todos
+     são a mesma barra vertical mal lida. */
+  return norm(String(s || '').replace(/[|!\]\[}{]/g, 'i'))
     .replace(/[^a-z0-9 ]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
@@ -13187,6 +13190,12 @@ function fichaDoTexto(texto) {
     /* box: guarda o número E a geração, que costumam vir na mesma linha */
     if ((m = linha.match(/\bbox\s*[:\-–—]?\s*(\d{1,4})/i))) {
       r.box = Number(m[1]);
+      guardaGeracao(linha);
+      return;
+    }
+    /* "5ª Geração" ou "5 Geração" sozinha na linha: guarda e NÃO deixa cair
+       em "não entendi" (era o que aparecia como linha não reconhecida). */
+    if (/^\s*\d{1,2}\s*[ªa°º]?\s*gera[cç][aã]o\s*$/i.test(linha)) {
       guardaGeracao(linha);
       return;
     }
