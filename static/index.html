@@ -1745,15 +1745,19 @@ function normalizarTiposCalendario() {
 
 function salvar() {
   Store.set(CHAVE_DADOS, extrairDadosDe(S));
-  /* marca quais coleções cresceram/ mudaram desde a última leitura do
-     servidor: o envio manda só essas (ver sincronizarDados) */
+  /* TUDO O QUE FOI SALVO PRECISA SUBIR.
+     Antes o envio marcava "sujo" só a coleção cuja QUANTIDADE tinha mudado
+     em relação à última leitura do servidor. Editar uma inscrição (trocar a
+     categoria, o ginete, o box) não muda a quantidade: a edição ficava no
+     navegador, aparecia nas telas internas — que leem da memória — e nunca
+     chegava ao servidor. Na home de outro aparelho (e em qualquer tela que
+     recarregue a base) continuava o valor antigo. Foi assim que a inscrição
+     do Istelio, ajustada para Sênior A, seguia em Amador A.
+     Agora o que é salvo é o que sobe; o servidor funde por id. */
   if (typeof API === 'object' && API) {
     API.sujo = API.sujo || {};
     COLECOES_SINC.forEach(c => {
-      if (!Array.isArray(S[c])) return;
-      const vista = API.colecaoVista ? (API.colecaoVista[c] || 0) : 0;
-      const tem = Array.isArray(S[c]) ? S[c].length : null;
-      if (tem != null && tem !== vista) API.sujo[c] = Date.now();
+      if (Array.isArray(S[c])) API.sujo[c] = Date.now();
     });
   }
   /* publicado + com sessão? grava também no banco, para valer em qualquer
@@ -3774,7 +3778,7 @@ function rodapeHTML() {
         <h4>Privacidade</h4>
         <p>Contato de anunciante protegido. Dados pessoais mínimos. Política de correção e exclusão na área do usuário.</p>
         <p class="mini">Ciclo ${esc(S.cicloAtivo)}${dataCarga() ? ' · dados de ' + dataCarga() : ''}</p>
-        <p class="mini fraco" title="Versão do site">versão 2026-12-12 14:29 · 52b5603</p>
+        <p class="mini fraco" title="Versão do site">versão 2026-12-12 16:11 · 83314b4</p>
       </div>
     </div>
   </div></footer>`;
@@ -4081,12 +4085,12 @@ function pgInicio(el, r) {
   const catSel = r.params.categoria || catComGente.id;
   const catObj = CATEGORIAS.find(x => x.id === catSel) || catComGente;
   const rkCat = Motor.ranking({ ciclo: cicloOk, categoriaId: catObj.id }).linhas || [];
-  /* A HOME MOSTRA A CATEGORIA INTEIRA.
-     Era um corte em 6: quem estava em 7º, 8º... existia no ranking interno
-     e não aparecia na home — o dono viu isso com o 8º da Amador A. Uma
-     categoria tem poucos conjuntos; mostrar todos custa nada e acaba com
-     o "está nas internas mas não na home". */
-  const top3 = rkCat;
+  /* A HOME MOSTRA OS 6 PRIMEIROS (decisão do dono, 12/12).
+     Eu havia aberto para a categoria inteira quando ele apontou o 8º
+     "faltando"; ele voltou atrás: são SEIS na página principal. Quem está
+     depois do 6º vive no ranking interno, e a diferença entre os dois
+     lugares é intencional. */
+  const top3 = rkCat.slice(0, 6);
   const hcat = rkCat.filter(l => l.habilitado).length;
 
   const ic = {
@@ -9930,6 +9934,17 @@ function recalcularProva(evId) {
         S.resultados.push(res);
         criados++;
       }
+      /* A CATEGORIA DO RESULTADO ACOMPANHA A INSCRIÇÃO.
+         Trocar a categoria da inscrição mudava só a inscrição; o resultado
+         ficava com a categoria ANTIGA. O ranking filtra por
+         `r.categoriaId`, então o conjunto continuava aparecendo na
+         categoria de antes e sumia da nova — "ajusta nas internas mas não
+         na principal" era isto (o mesmo id em dois lugares, um deles
+         velho). */
+      if (res.categoriaId !== cat.id) {
+        res.categoriaId = cat.id;
+        res.categoriaAnterior = res.categoriaAnterior || null;
+      }
       res.media = x.media; res.total = x.media;
       res.posicao = pos + 1;
       /* concluiu: o inscrito pode estar marcado como não concluinte (§ 2º) */
@@ -9943,6 +9958,17 @@ function recalcularProva(evId) {
       res.regra = 'art14-t4';
       atualizados++;
     });
+  });
+
+  /* LIMPEZA: resultado de inscrição que mudou de categoria ou de prova e
+     cuja categoria não corresponde mais. Sem isto sobra uma linha órfã no
+     ranking da categoria antiga. */
+  const insDoEvento = new Map(ins.map(i => [String(i.id), i]));
+  S.resultados.forEach(r => {
+    const i = insDoEvento.get(String(r.inscricaoId));
+    if (!i) return;
+    if (r.categoriaId !== i.categoriaId) r.categoriaId = i.categoriaId;
+    if (String(r.eventoId) !== String(i.eventoId)) r.eventoId = i.eventoId;
   });
 
   const partes = [];
