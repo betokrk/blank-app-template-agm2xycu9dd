@@ -642,13 +642,21 @@ async function carregarDadosDoServidor() {
         if (!x || x.id == null) return x;
         const id = String(x.id);
         if (!vistos.has(id)) { vistos.add(id); return x; }
+        /* ID REPETIDO COM SUFIXO DE CORREÇÃO NÃO GERA OUTRO SUFIXO.
+           O calendário estava com "cal-4-dup-dup-dup-dup..." (dezessete
+           dups): a cada abertura o app renomeava o repetido, o nome novo
+           ia para o servidor e voltava na próxima, acumulando. Repetido é
+           DESCARTADO quando o id já tem a marca de correção, porque é
+           cópia da mesma linha; só o id inédito ganha sufixo, e uma vez. */
+        const jaCorrigido = /-dup(\d*)$/.test(id);
+        if (jaCorrigido) return null;
         let novo = id + '-dup';
         let n = 2;
         while (vistos.has(novo)) { novo = id + '-dup' + n; n++; }
         vistos.add(novo);
         console.warn('[dados] id repetido em ' + col + ': ' + id + ' → ' + novo);
         return { ...x, id: novo, idOriginal: id };
-      });
+      }).filter(Boolean);
       const mapa = new Map(limpos.map(x => [String(x && x.id), x]));
       /* O QUE EXISTE SÓ NO BANCO GANHA; o que só existe AQUI é mantido, mas
          vai DEPOIS — e um item do banco com o mesmo id sempre vence, porque
@@ -3734,7 +3742,7 @@ function rodapeHTML() {
         <h4>Privacidade</h4>
         <p>Contato de anunciante protegido. Dados pessoais mínimos. Política de correção e exclusão na área do usuário.</p>
         <p class="mini">Ciclo ${esc(S.cicloAtivo)}${dataCarga() ? ' · dados de ' + dataCarga() : ''}</p>
-        <p class="mini fraco" title="Versão do site">versão 2026-12-12 14:17 · 4314463</p>
+        <p class="mini fraco" title="Versão do site">versão 2026-12-12 14:25 · 422fce7</p>
       </div>
     </div>
   </div></footer>`;
@@ -4041,8 +4049,12 @@ function pgInicio(el, r) {
   const catSel = r.params.categoria || catComGente.id;
   const catObj = CATEGORIAS.find(x => x.id === catSel) || catComGente;
   const rkCat = Motor.ranking({ ciclo: cicloOk, categoriaId: catObj.id }).linhas || [];
-  /* o dono pediu até o 6º colocado de cada categoria na home */
-  const top3 = rkCat.slice(0, 6);
+  /* A HOME MOSTRA A CATEGORIA INTEIRA.
+     Era um corte em 6: quem estava em 7º, 8º... existia no ranking interno
+     e não aparecia na home — o dono viu isso com o 8º da Amador A. Uma
+     categoria tem poucos conjuntos; mostrar todos custa nada e acaba com
+     o "está nas internas mas não na home". */
+  const top3 = rkCat;
   const hcat = rkCat.filter(l => l.habilitado).length;
 
   const ic = {
@@ -13678,6 +13690,16 @@ function desenharLote(msg) {
   const comB = FICHAS_LOTE.filter(l => l.grupoFicha === 'B').length;
   const grupoCat = (CATEGORIAS.find(c => c.id === (($('#fcCat') || {}).value || 'amador-a')) || {}).grupo || 'A';
   const conflitoGrupo = FICHAS_LOTE.some(l => l.grupoFicha && l.grupoFicha !== grupoCat);
+  const catsProntas = [...new Set(FICHAS_LOTE.filter(l => l.status === 'ok' && l.media != null)
+    .map(l => l.catFinal || l.cat))];
+  /* CATEGORIA DA LEVA — o defeito que pôs a ficha do Istelio em Amador A:
+     o seletor do topo nasce em "Amador A" e a linha herda ele. Quem
+     transcreve uma ficha de Sênior A e não troca o campo grava na
+     categoria errada, e depois o conjunto "não aparece" na categoria
+     certa. O resumo abaixo diz, por nome, TODAS as categorias que vão
+     receber ficha — não dá mais para gravar sem ver. */
+  const catsDaLeva = [...new Set(FICHAS_LOTE.map(l => l.catFinal || l.cat || grupoCat))];
+  const resumoCats = catsDaLeva.map(id => (CATEGORIAS.find(c => c.id === id) || {}).nome || id);
 
   alvo.innerHTML = `
     <div class="lote-cab">
@@ -13686,8 +13708,11 @@ function desenharLote(msg) {
         ${ok} pronta(s) para gravar${pend ? ` · ${pend} precisam de atenção` : ''}</span>
     </div>
     ${msg ? `<div class="mini fraco">${esc(msg)}</div>` : ''}
-    <div class="mini fraco">Lidas: ${comA} do grupo A (8 etapas)${comB ? ` · ${comB} do grupo B (6 etapas)` : ''}
-      · gravando em categoria do grupo ${grupoCat}</div>
+    <div class="mini ${catsDaLeva.length > 1 ? 'aviso-txt' : 'fraco'}">
+      Lidas: ${comA} do grupo A (8 etapas)${comB ? ` · ${comB} do grupo B (6 etapas)` : ''}
+      · <b>vai gravar em: ${resumoCats.map(esc).join(', ')}</b></div>
+    ${catsDaLeva.length === 1 ? `<div class="mini fraco" style="margin-top:2px">
+      Se a categoria estiver errada, troque no campo <b>Categoria desta ficha</b>, na linha abaixo.</div>` : ''}
     ${conflitoGrupo ? `<div class="aviso aviso-info mini mt-sm">
       Esta leva mistura os grupos A e B. Cada ficha vai para a categoria do próprio
       grupo (a mesma troca aparece no seletor de cada linha e você pode mudar),
@@ -13697,7 +13722,9 @@ function desenharLote(msg) {
     </div>
     <div class="linha mt">
       <button class="btn verde" onclick="fichasGravarLote()" ${ok ? '' : 'disabled'}>
-        Gravar ${ok} ficha(s) na prova</button>
+        Gravar ${ok} ficha(s) em ${catsProntas.length === 1
+          ? esc((CATEGORIAS.find(c => c.id === catsProntas[0]) || {}).nome || catsProntas[0])
+          : 'cada categoria da linha'}</button>
       <button class="btn sec" onclick="fichasLimparLote()">Descartar a leva</button>
     </div>
     <p class="mini fraco mt-sm">Grava como provisório, igual à ficha única. A conferência da
@@ -13855,8 +13882,12 @@ function fichaLoteNota(i, etapaId, texto) {
   }
   /* o botão de gravar acompanha */
   const okN = FICHAS_LOTE.filter(x => x.status === 'ok' && x.media != null).length;
+  const cats = [...new Set(FICHAS_LOTE.filter(x => x.status === 'ok')
+    .map(x => x.catFinal || x.cat))];
+  const alvoTxt = cats.length === 1
+    ? (CATEGORIAS.find(c => c.id === cats[0]) || {}).nome || cats[0] : 'as categorias de cada ficha';
   const botao = document.querySelector('button[onclick="fichasGravarLote()"]');
-  if (botao) { botao.disabled = !okN; botao.textContent = `Gravar ${okN} ficha(s) na prova`; }
+  if (botao) { botao.disabled = !okN; botao.textContent = `Gravar ${okN} ficha(s) em ${alvoTxt}`; }
 }
 
 function fichasLimparLote() {
@@ -14018,6 +14049,8 @@ function fichaLoteCategoria(i, catId) {
   else l.erro = null;
   l.status = (l.cavalo.trim() && l.ginete.trim() && l.media != null && !l.ignoradas.length)
     ? (l.faltando.length ? 'incompleta' : 'ok') : 'incompleta';
+  /* redesenha a leva inteira: o resumo do topo e o texto do botão mostram
+     em que categoria vai gravar, e isso muda junto com a linha */
   desenharLote();
 }
 
