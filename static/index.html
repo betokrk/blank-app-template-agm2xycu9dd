@@ -3172,6 +3172,22 @@ body.com-menu-baixo main{padding-bottom:8px}
   font:600 17px/1.3 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;
   color:var(--texto);outline:none}
 .fc-etapa input.fc-erro{color:var(--vermelho)}
+/* CAMPO QUE O OCR NÃO LEU: moldura de atenção e dica, para a pessoa digitar
+   da ficha sem precisar descobrir no fim o que ficou faltando. */
+.fc-etapa:has(input.fc-falta){border-color:var(--vermelho);background:#fff7f6;border-style:dashed}
+.fc-etapa:has(input.fc-falta) label{color:var(--vermelho)}
+.fc-etapa:has(input.fc-duvida){border-color:var(--ouro);background:#fffbef}
+/* cada etapa da LEVA é um campo: o que faltou fica marcado e editável */
+.lote-et{display:flex;flex-direction:column;gap:2px;background:var(--papel);
+  border:1px solid var(--linha);border-radius:9px;padding:6px 8px;min-width:0}
+.lote-et>span{font-size:10.5px;font-weight:600;color:var(--texto-fraco);
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lote-et input{width:100%;border:0;background:transparent;padding:1px 0;
+  font:600 14px/1.3 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;
+  color:var(--texto);outline:none}
+.lote-et:has(input.fc-falta){border-color:var(--vermelho);border-style:dashed;background:#fff7f6}
+.lote-et:has(input.fc-falta)>span{color:var(--vermelho)}
+.lote-et:has(input.fc-duvida){border-color:var(--ouro);background:#fffbef}
 .fc-etapa:focus-within{border-color:var(--azul-2);box-shadow:0 0 0 3px rgba(43,84,128,.12)}
 .fc-card{background:var(--papel);border:1px solid var(--linha);border-radius:var(--raio);padding:16px}
 .fc-topo{display:flex;flex-direction:column;gap:2px;padding-bottom:10px;border-bottom:1px solid var(--linha-2);margin-bottom:10px}
@@ -3718,7 +3734,7 @@ function rodapeHTML() {
         <h4>Privacidade</h4>
         <p>Contato de anunciante protegido. Dados pessoais mínimos. Política de correção e exclusão na área do usuário.</p>
         <p class="mini">Ciclo ${esc(S.cicloAtivo)}${dataCarga() ? ' · dados de ' + dataCarga() : ''}</p>
-        <p class="mini fraco" title="Versão do site">versão 2026-12-12 11:02 · 9307ffb</p>
+        <p class="mini fraco" title="Versão do site">versão 2026-12-12 14:04 · e5cf986</p>
       </div>
     </div>
   </div></footer>`;
@@ -11733,10 +11749,23 @@ function fichaPreencher(lido, texto, avisoGrupo) {
 
   /* as médias entram nos campos das etapas do grupo escolhido */
   const lidas = {};
-  lido.notas.forEach(n => { lidas[n.etapaId] = n.valor; });
+  const porOrdem = {};
+  lido.notas.forEach(n => { lidas[n.etapaId] = n.valor; if (n.porOrdem) porOrdem[n.etapaId] = true; });
+  /* O QUE NÃO FOI LIDO FICA DESTACADO PARA DIGITAR.
+     Antes, campo sem leitura ficava em branco sem nenhum sinal: quem
+     transcrevia só descobria pelo aviso no fim. Agora o campo vazio ganha
+     moldura de atenção e o preenchido por dedução (linha que veio só com o
+     número) também é marcado, para a conferência ser em cima do que é
+     incerto e não do que já está certo. */
   $$('.fc-nota').forEach(inp => {
-    const v = lidas[inp.dataset.etapa];
+    const et = inp.dataset.etapa;
+    const v = lidas[et];
     inp.value = v == null ? '' : String(v).replace('.', ',');
+    inp.classList.toggle('fc-falta', v == null);
+    inp.classList.toggle('fc-duvida', !!porOrdem[et]);
+    inp.title = v == null
+      ? 'Não consegui ler esta etapa — digite a média da ficha'
+      : (porOrdem[et] ? 'Lida sem o rótulo: pela ordem da ficha — confira' : '');
   });
 
   /* etapa que veio na ficha mas não existe no grupo escolhido */
@@ -11744,10 +11773,15 @@ function fichaPreencher(lido, texto, avisoGrupo) {
   const ignoradas = lido.notas.filter(n => !idsNaTela.has(n.etapaId));
 
   const numEtapas = lido.notas.length;
+  /* etapas do grupo que a ficha NÃO trouxe: aparecem pelo nome para digitar */
+  const grupoSel = (CATEGORIAS.find(c => c.id === (($('#fcCat') || {}).value)) || {}).grupo || 'A';
+  const etapasSel = grupoSel === 'B' ? ETAPAS_B : ETAPAS_A;
+  const semLeitura = etapasSel.filter(e => !lido.notas.some(n => n.etapaId === e.id));
   alvo.innerHTML = `
     ${avisoGrupo ? `<div class="aviso aviso-info">${avisoGrupo}</div>` : ''}
-    <div class="aviso ${falta.length ? 'aviso-atencao' : 'aviso-sucesso'}">
-      <b>${numEtapas} média(s) lida(s)</b>${lido.cavalo ? ' · ' + esc(lido.cavalo) : ''}${lido.ginete ? ' · ' + esc(lido.ginete) : ''}.
+    <div class="aviso ${(falta.length || semLeitura.length) ? 'aviso-atencao' : 'aviso-sucesso'}">
+      <b>${numEtapas} de ${etapasSel.length} média(s) lida(s)</b>${lido.cavalo ? ' · ' + esc(lido.cavalo) : ''}${lido.ginete ? ' · ' + esc(lido.ginete) : ''}.
+      ${semLeitura.length ? `<br><b>Não li ${semLeitura.length} etapa(s):</b> ${semLeitura.map(e => esc(e.nome)).join(', ')} — preencha no campo em vermelho abaixo, direto da ficha.` : ''}
       ${falta.length ? `<br><b>Confira à mão:</b> ${falta.join(', ')}.` : ''}
       ${ignoradas.length ? `<br>Não entraram: ${ignoradas.map(n => esc(n.etapaId)).join(', ')} — não existe nesta categoria.` : ''}
     </div>
@@ -13115,6 +13149,7 @@ function fichaDoTexto(texto) {
               grupo: null, grupoMotivo: '' };
 
   const mangueiras = [];   /* "Mangueira" sem número, resolvida pela ordem */
+  const orfas = [];        /* linha só com o número: rótulo comido pelo OCR */
   let candidatoCavalo = '';
 
   const guardaGeracao = (s) => {
@@ -13138,7 +13173,9 @@ function fichaDoTexto(texto) {
      || (m = linha.match(/^\s*pai\s*[:\-–—]\s*(.+)$/i))) {
       r.pai = fichaNome(m[1]); return;
     }
-    if ((m = linha.match(/^\s*nome\s+do\s+ginete\s*[:\-–—]?\s*(.+)$/i))
+    /* "Nome do Ginete" é o certo, mas a ficha às vezes escreve "Nome da
+       Ginete" — e o campo ficava vazio por causa de uma letra. */
+    if ((m = linha.match(/^\s*nome\s+d[oa]\s+ginete\s*[:\-–—]?\s*(.+)$/i))
      || (m = linha.match(/^\s*ginete\s*[:\-–—]\s*(.+)$/i))) {
       r.ginete = fichaNome(m[1]); return;
     }
@@ -13158,10 +13195,20 @@ function fichaDoTexto(texto) {
     /* ---------- 2. linha de média: rótulo da etapa + número no fim ---------- */
     const valor = fichaValorDaLinha(linha);
     if (valor != null) {
+      /* o rótulo é procurado no texto da linha SEM tirar o número pela
+         direita: "Mangueira li 8,744" tem de casar antes de qualquer
+         limpeza. A limpeza antiga transformava "Mangueira li" em
+         "mangueira i" e a etapa era perdida — a ficha ficava com 7 de 8. */
       const rotulo = fichaRotuloEtapa(linha.replace(/[\d.,]+\s*$/, '').replace(/[:\-–—]+\s*$/, ''));
-      const achado = FICHA_ROTULOS.find(x => x.re.test(rotulo));
+      const rotuloCru = fichaRotuloEtapa(linha.replace(/\d{1,2}[.,]\d{1,3}\s*$/, ''));
+      const achado = FICHA_ROTULOS.find(x => x.re.test(rotulo) || x.re.test(rotuloCru));
       if (achado) { r.notas.push({ etapaId: achado.id, valor, origem: linha }); return; }
       if (/mangueira/.test(rotulo)) { mangueiras.push({ valor, origem: linha }); return; }
+      /* A LINHA VEIO SÓ COM O NÚMERO: o OCR comeu o rótulo. Antes ia para
+         "não entendi" e a etapa ficava sem nota — é exatamente o caso da
+         Mangueira II que ele viu. Guarda com a posição para preencher a
+         primeira etapa que ficou vazia, na ordem da ficha. */
+      if (!rotulo) { orfas.push({ valor, origem: linha }); return; }
       r.naoReconhecido.push(linha);
       return;
     }
@@ -13171,6 +13218,20 @@ function fichaDoTexto(texto) {
     if (!candidatoCavalo) { candidatoCavalo = fichaNome(linha); return; }
     r.naoReconhecido.push(linha);
   });
+
+  /* ÓRFÃS: a linha chegou só com o número. Atribui à primeira etapa do
+     grupo que ficou SEM nota, na ordem do regulamento. Nunca sobrescreve
+     etapa já lida; se não sobrar etapa, vira "não entendi". */
+  if (orfas.length) {
+    const grupoTxt = fichaRotulo(texto || '');
+    const grupoDeclarado = (grupoTxt.match(/grupo\s*([ab])\b/) || [])[1];
+    const etapasGrupo = grupoDeclarado === 'b' ? ETAPAS_B : ETAPAS_A;
+    orfas.forEach(o => {
+      const vaga = etapasGrupo.find(e => !r.notas.some(n => n.etapaId === e.id));
+      if (vaga) r.notas.push({ etapaId: vaga.id, valor: o.valor, origem: o.origem, porOrdem: true });
+      else r.naoReconhecido.push(o.origem);
+    });
+  }
 
   /* mangueira sem numeração: a primeira é I, a segunda é II */
   mangueiras.forEach((mg, i) => {
@@ -13496,7 +13557,8 @@ async function fichasUpload() {
       const lido = fichaDoTexto(texto);
       linha.cavalo = (lido.cavalo || '').trim();
       linha.ginete = (lido.ginete || '').trim();
-      linha.notas = (lido.notas || []).filter(n => n && n.valor != null);
+      linha.notas = (lido.notas || []).filter(n => n && n.valor != null)
+        .map(n => ({ ...n }));   /* porOrdem vem junto: marca o campo duvidoso */
       linha.soma = linha.notas.reduce((a, n) => a + Number(n.valor || 0), 0);
       linha.pai = lido.pai || ''; linha.mae = lido.mae || '';
       linha.box = lido.box != null ? lido.box : '';
@@ -13642,13 +13704,25 @@ function linhaLote(l, i) {
      (Andadura, Figura, VSP, Mangueira 1, Campo 1, Mangueira 2, Bayard,
      Campo 2) — o OCR devolve as linhas fora de ordem e a conferência fica
      confusa se eu repetir a ordem da leitura. */
-  const ordem = ETAPAS_A.concat(ETAPAS_B).map(e => e.id);
-  const etapas = (l.notas || []).slice()
-    .sort((x, y) => ordem.indexOf(x.etapaId) - ordem.indexOf(y.etapaId))
-    .map(n => {
-      const et = (ETAPAS_A.concat(ETAPAS_B)).find(e => e.id === n.etapaId) || { nome: n.etapaId };
-      return `<span class="mini">${esc(et.nome)} <b>${num(n.valor, 3)}</b></span>`;
-    }).join('');
+  /* AS ETAPAS DA FICHA SÃO CAMPOS, UM POR ETAPA.
+     Antes eram só texto: o que o OCR não lia ficava em branco e não havia
+     como completar sem sair da leva. Agora toda etapa do grupo tem o seu
+     campo — o valor lido vem preenchido e o que faltou vem vazio, marcado,
+     para digitar da foto na própria linha. */
+  const grupoDaLinha = l.grupoFicha || l.grupoCat || 'A';
+  const etapasDoGrupo = grupoDaLinha === 'B' ? ETAPAS_B : ETAPAS_A;
+  const etapas = etapasDoGrupo.map(e => {
+    const n = (l.notas || []).find(x => x.etapaId === e.id);
+    const valor = n ? String(n.valor).replace('.', ',') : '';
+    return `<label class="lote-et ${n ? '' : 'falta'}">
+      <span>${esc(e.nome)}</span>
+      <input inputmode="decimal" value="${esc(valor)}"
+             class="${n ? '' : 'fc-falta'}${n && n.porOrdem ? ' fc-duvida' : ''}"
+             data-etapa="${e.id}" data-i="${i}"
+             oninput="fichaLoteNota(${i},'${e.id}',this.value)"
+             title="${n ? (n.porOrdem ? 'Lida sem o rótulo: pela ordem da ficha — confira' : 'Média lida da ficha') : 'Não consegui ler — digite da foto'}">
+    </label>`;
+  }).join('');
   const faltando = (l.faltando || []);
   return `<div class="lote-item ${ruim ? 'ruim' : l.status === 'lendo' ? 'lendo' : 'boa'}">
     <div class="lote-num">${i + 1}</div>
@@ -13669,9 +13743,10 @@ function linhaLote(l, i) {
         ${l.trocouPara ? `<span class="mini fraco" style="align-self:flex-end;padding-bottom:4px">ajustada para o grupo ${l.grupoFicha} da ficha</span>` : ''}
       </div>
       <div class="lote-etapas">${grupoTxt}${etapas || '<span class="mini fraco">nenhuma média lida</span>'}</div>
-      ${faltando.length ? `<div class="mini aviso-txt">Faltou: ${faltando.map(e => esc(e.nome)).join(', ')}</div>` : ''}
-      <div class="mini fraco">
-        ${l.notas.length} média(s) lida(s)
+      <div class="mini aviso-txt lote-falta" ${faltando.length ? '' : 'hidden'}>${faltando.length
+        ? 'Falta digitar: ' + faltando.map(e => esc(e.nome)).join(', ') + '.' : ''}</div>
+      <div class="mini fraco lote-rodape">
+        ${l.notas.length} de ${etapasDoGrupo.length} média(s)
         ${l.erro ? ` · <b class="aviso-txt">${esc(l.erro)}</b>` : ''}
         ${l.status === 'lendo' ? ' · lendo…' : ''}
         <span class="lote-arq">${esc(l.nome)}</span>
@@ -13706,6 +13781,73 @@ function fichaLoteEditar(i, campo, valor) {
     ? document.querySelector('button[onclick="fichasGravarLote()"]') : null;
   const ok2 = FICHAS_LOTE.filter(x => x.status === 'ok' && x.media != null).length;
   if (botao) { botao.disabled = !ok2; botao.textContent = `Gravar ${ok2} ficha(s) na prova`; }
+}
+
+/* Digitar (ou corrigir) uma etapa NA PRÓPRIA LEVA.
+   Recalcula a média daquela linha na hora, refaz o que falta e libera a
+   gravação sem precisar reenviar a foto. A leitura do OCR é o ponto de
+   partida, não a palavra final: quem está vendo a ficha manda. */
+function fichaLoteNota(i, etapaId, texto) {
+  const l = FICHAS_LOTE[i];
+  if (!l) return;
+  const grupo = l.grupoFicha || l.grupoCat || 'A';
+  const etapas = grupo === 'B' ? ETAPAS_B : ETAPAS_A;
+  const et = etapas.find(e => e.id === etapaId) || {};
+  const teto = et.maxNota || 20;
+
+  /* aceita "4,084", "4.084" e "4,08" — e recusa o que passa do teto */
+  let valor = null, invalido = false;
+  const bruto = String(texto || '').trim();
+  if (bruto) {
+    const n = lerNotaDigitada(bruto, teto);
+    if (n.erro || n.vazio) invalido = true; else valor = n.valor;
+  }
+
+  const antes = (l.notas || []).length;
+  l.notas = (l.notas || []).filter(n => n.etapaId !== etapaId);
+  if (valor != null) l.notas.push({ etapaId, valor, digitado: true });
+
+  l.soma = l.notas.reduce((a, n) => a + Number(n.valor || 0), 0);
+  const divisor = etapas.length;
+  l.divisor = divisor;
+  l.media = l.notas.length ? Math.round(l.soma / divisor * 1000) / 1000 : null;
+  l.faltando = etapas.filter(e => !l.notas.some(n => n.etapaId === e.id));
+
+  const ok = !!(String(l.cavalo || '').trim() && String(l.ginete || '').trim()
+    && !l.nomeRuim && l.media != null && !l.faltando.length);
+  l.status = ok ? 'ok' : 'incompleta';
+  l.erro = invalido ? 'Média fora da faixa (até ' + String(teto).replace('.', ',') + ').'
+    : (!l.cavalo || !l.ginete) ? 'Informe o cavalo e o ginete.'
+      : l.nomeRuim ? 'O nome lido não parece nome (' + l.nomeRuim + '). Corrija o campo.'
+        : l.faltando.length ? `Faltam ${l.faltando.length} etapa(s): `
+            + l.faltando.map(e => e.nome).join(', ') + '.'
+          : l.media == null ? 'Nenhuma média nesta ficha.' : null;
+
+  /* atualiza a linha SEM redesenhar tudo (o foco do campo não pode pular) */
+  const item = document.querySelectorAll('.lote-item')[i];
+  if (item) {
+    item.className = 'lote-item ' + (l.status === 'ok' ? 'boa' : 'ruim');
+    const med = item.querySelector('input.ro');
+    if (med) med.value = l.media == null ? '' : num(l.media, 3);
+    const rod = item.querySelector('.lote-rodape');
+    if (rod) rod.innerHTML = `${l.notas.length} de ${divisor} média(s)`
+      + (l.erro ? ` · <b class="aviso-txt">${esc(l.erro)}</b>` : '')
+      + `<span class="lote-arq">${esc(l.nome)}</span>`;
+    const falta = item.querySelector('.lote-falta');
+    if (falta) {
+      if (l.faltando.length) {
+        falta.hidden = false;
+        falta.textContent = 'Falta digitar: ' + l.faltando.map(e => e.nome).join(', ') + '.';
+      } else { falta.hidden = true; falta.textContent = ''; }
+    }
+    item.querySelectorAll('input[data-etapa]').forEach(inp => {
+      inp.classList.toggle('fc-falta', !inp.value.trim());
+    });
+  }
+  /* o botão de gravar acompanha */
+  const okN = FICHAS_LOTE.filter(x => x.status === 'ok' && x.media != null).length;
+  const botao = document.querySelector('button[onclick="fichasGravarLote()"]');
+  if (botao) { botao.disabled = !okN; botao.textContent = `Gravar ${okN} ficha(s) na prova`; }
 }
 
 function fichasLimparLote() {
