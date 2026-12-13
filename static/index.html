@@ -924,15 +924,36 @@ async function salvarConfigServidor(dados) {
 
 /* ---------- analytics do servidor ---------- */
 
+/* O SUCESSO E O FALSO ZERO.
+   Antes, qualquer erro (inclusive 401 de sessão vencida) virava `null` e a
+   tela caía no painel antigo mostrando ZERO visitas — parecia que ninguém
+   entrava no portal, quando na verdade o relatório não tinha sido lido.
+   Agora a falha volta com o motivo, e a tela diz o que aconteceu. */
 async function carregarAnalyticsServidor(filtro) {
-  if (!apiDisponivel()) return null;
+  if (!apiDisponivel()) {
+    return { erro: 'sem-servidor',
+             mensagem: 'O portal está aberto sem servidor; a audiência só é medida no site publicado.' };
+  }
   try {
     const q = new URLSearchParams();
     const f = filtro || {};
     Object.keys(f).forEach(k => { if (f[k]) q.set(k, f[k]); });
     const rota = '/admin/analytics' + (q.toString() ? '?' + q.toString() : '');
-    return await api(rota);
-  } catch (e) { return null; }
+    const d = await api(rota);
+    return d;
+  } catch (e) {
+    const st = e && e.status;
+    if (st === 401) {
+      return { erro: 'sessao',
+               mensagem: 'Sua sessão expirou. Entre de novo para ver os números.' };
+    }
+    if (st === 403) {
+      return { erro: 'permissao',
+               mensagem: 'Seu perfil não tem acesso ao relatório de audiência.' };
+    }
+    return { erro: 'falha',
+             mensagem: 'Não foi possível ler o relatório agora' + (e && e.message ? ' (' + e.message + ')' : '') + '.' };
+  }
 }
 
 /* ---------- login real ---------- */
@@ -3856,7 +3877,7 @@ function rodapeHTML() {
         <h4>Privacidade</h4>
         <p>Contato de anunciante protegido. Dados pessoais mínimos. Política de correção e exclusão na área do usuário.</p>
         <p class="mini">Ciclo ${esc(S.cicloAtivo)}${dataCarga() ? ' · dados de ' + dataCarga() : ''}</p>
-        <p class="mini fraco" title="Versão do site">versão 2026-12-12 16:39 · ce07872</p>
+        <p class="mini fraco" title="Versão do site">versão 2026-12-13 00:46 · 5d514ad</p>
       </div>
     </div>
   </div></footer>`;
@@ -12369,18 +12390,45 @@ function adAnalytics() {
     S.analytics.remoto = null;
     S.analytics._filtro = CHAVE_F;
   }
-  if (!S.analytics.remoto && typeof apiDisponivel === 'function' && apiDisponivel() && typeof carregarAnalyticsServidor === 'function') {
+  if (!S.analytics.remoto && !S.analytics._erro
+      && typeof apiDisponivel === 'function' && apiDisponivel()
+      && typeof carregarAnalyticsServidor === 'function') {
     const alvo = window.ANALYTICS_FILTRO;
     carregarAnalyticsServidor(alvo).then(d => {
       if (d && lerHash().sub === 'analytics') {
         S.analytics = S.analytics || {};
-        S.analytics.remoto = d;
+        if (d.erro) { S.analytics._erro = d; S.analytics.remoto = null; }
+        else { S.analytics._erro = null; S.analytics.remoto = d; }
         render();
       }
     });
   }
   const remoto = (S.analytics && S.analytics.remoto) || null;
   if (remoto) return corpoAnalyticsRemoto(remoto);
+
+  /* FALHOU A LEITURA? DIZ ISSO, NÃO MOSTRA ZERO.
+     O painel antigo abaixo somava o que ficava no navegador — no servidor é
+     sempre zero e a tela dava a impressão de portal sem ninguém. Quando o
+     relatório não veio, a única resposta honesta é o motivo e o botão de
+     tentar de novo. */
+  const erroAn = (S.analytics && S.analytics._erro) || null;
+  if (erroAn) {
+    const sessao = erroAn.erro === 'sessao';
+    return `
+      <div class="card">
+        <h3>Audiência não pôde ser lida</h3>
+        <div class="aviso ${sessao ? 'aviso-atencao' : 'aviso-erro'} mt-sm">
+          ${esc(erroAn.mensagem || 'Falha ao carregar o relatório.')}
+        </div>
+        <p class="mini fraco mt-sm">Os números da audiência ficam no servidor do portal.
+          Enquanto a leitura não acontece, <b>nenhum número desta tela é confiável</b> —
+          por isso ela não mostra zero no lugar dos dados.</p>
+        <div class="linha mt">
+          <button class="btn verde" onclick="analyticsTentarDeNovo()">Tentar de novo</button>
+          ${sessao ? `<a class="btn sec" href="#/entrar">Entrar</a>` : ''}
+        </div>
+      </div>`;
+  }
   const A = S.analytics || { dias: {}, eventos: [] };
   const dias = Object.keys(A.dias).sort();
   const serie = dias.slice(-14);
@@ -12746,6 +12794,11 @@ function aplicarIcone(valor, letra) {
 
 /* Analytics quando o portal está publicado: os números vêm do banco,
    contados no servidor — visitante real, não só este navegador. */
+function analyticsTentarDeNovo() {
+  if (S.analytics) { S.analytics.remoto = null; S.analytics._erro = null; S.analytics._filtro = null; }
+  render();
+}
+
 function corpoAnalyticsRemoto(d) {
   const R = d.resumo || {};
   const periodo = d.periodo || {};
@@ -14765,7 +14818,7 @@ function iniciar() {
   /* Se houver servidor, carrega o banco antes de desenhar a primeira tela.
      Sem servidor (arquivo aberto direto), segue com a base embutida. */
   if (typeof apiIniciar === 'function' && API.base) {
-    apiIniciar().then(() => {
+    apiIniciar().then(async () => {
       /* o banco é a fonte verdadeira e traz de volta o que foi excluído
          aqui (a exclusão é do app, não um DELETE na tabela). Aplicar a
          lista de exclusões DEPOIS de carregar é o que impede a prova de
@@ -14822,6 +14875,35 @@ function iniciar() {
       } catch (e) { console.warn('[ranking] recálculo falhou:', e.message); }
       const tok = Store.get(CHAVE + '-token', null);
       if (tok) { API.token = tok; }
+
+      /* A SESSÃO LOCAL NÃO VALE POR SI SÓ.
+         O painel era liberado com o que ficava guardado no navegador, mesmo
+         quando o token tinha morrido (sessão vencida, base restaurada,
+         aparelho trocado). Aí toda rota /api/admin devolvia 401 e o
+         analytics aparecia ZERADO — parecia portal sem visitante. Agora o
+         servidor é consultado: sem sessão válida, a sessão local cai e a
+         pessoa entra de novo. Só quando há servidor; arquivo aberto
+         continua como antes. */
+      if (API.token && typeof api === 'function') {
+        try {
+          const eu = await api('/eu');
+          if (eu && eu.usuario) {
+            SESSAO = { id: eu.usuario.id, nome: eu.usuario.nome,
+                       email: eu.usuario.email, papel: eu.usuario.papel, mfa: false };
+            Store.set(CHAVE + '-sessao', SESSAO);
+          } else {
+            API.token = null; SESSAO = null;
+            Store.del(CHAVE + '-token'); Store.del(CHAVE + '-sessao');
+          }
+        } catch (e) {
+          /* token inválido (401) ou servidor fora: nos dois casos a sessão
+             local não sustenta o painel */
+          if (e && (e.status === 401 || e.status === 403)) {
+            API.token = null; SESSAO = null;
+            Store.del(CHAVE + '-token'); Store.del(CHAVE + '-sessao');
+          }
+        }
+      }
       /* LINK COM SESSÃO: o token vem no fragmento (#t=...) porque o
          fragmento nunca é enviado ao servidor nem fica no log dele. Serve
          para acertar o app do celular sem digitar a senha nele. */
