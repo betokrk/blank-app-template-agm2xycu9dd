@@ -2064,14 +2064,28 @@ const Motor = (() => {
         const chave = ins.categoriaId + '|' + ins.cavaloId + (r.posicaoOficial != null ? '|of' + r.posicaoOficial : '');
         const g = (grupo[chave] = grupo[chave] || {
           cavaloId: ins.cavaloId, categoriaId: ins.categoriaId, gineteId: ins.gineteId,
-          pontos: 0, pontosBrutos: 0, provas: [], medias: [], ginetes: new Set(), melhorMedia: null
+          pontos: 0, pontosBrutos: 0, provas: [], medias: [], ginetes: new Set(),
+          melhorMedia: null, mediaDaProva: null, pontosDaProva: null
         });
         g.pontosBrutos = (g.pontosBrutos || 0) + (r.pontos != null ? r.pontos : 0);
         if (r.posicaoOficial != null && g.posicaoOficial == null) g.posicaoOficial = r.posicaoOficial;
         g.ginetes.add(ins.gineteId);
         g.provas.push(r);
         if (r.media != null) g.medias.push(r.media);
+        /* A MÉDIA QUE VALE É A DA PROVA QUE DEU MAIS PONTOS (ordem de 13/12).
+           Antes eu guardava a maior média entre as provas do ciclo. Quando o
+           conjunto competiu mais de uma vez, a nota de uma prova fraca podia
+           acabar sendo a que ordenava. Agora fica a nota da prova de maior
+           pontuação — e, se duas derem os mesmos pontos, a maior nota entre
+           elas, que é o critério do desempate oficial. */
         if (r.media != null && (g.melhorMedia == null || r.media > g.melhorMedia)) g.melhorMedia = r.media;
+        const ptsProva = (r.pontos != null ? r.pontos : 0);
+        if (r.media != null && (g.mediaDaProva == null
+              || ptsProva > g.pontosDaProva
+              || (ptsProva === g.pontosDaProva && r.media > g.mediaDaProva))) {
+          g.mediaDaProva = r.media;
+          g.pontosDaProva = ptsProva;
+        }
       });
 
     /* ===============================================================
@@ -2095,31 +2109,49 @@ const Motor = (() => {
     const HABILITA = 12;               /* Art. 15, §1º: 12 pontos ACUMULADOS */
     const MAX_PONTOS = 12 * 40;        /* trava só contra dado corrompido */
     const linhas = Object.values(grupo).map(g => {
-      const brutos = g.pontosBrutos || 0;
-      const pontos = Math.min(MAX_PONTOS, brutos);
+      const brutos = Math.min(MAX_PONTOS, g.pontosBrutos || 0);
+      /* O PONTO DO RANKING PARA EM 12 (ordem dele, 13/12).
+         A soma bruta continua guardada em `pontosAcumulados`, porque é ela
+         que diz se o conjunto habilitou (8 + 6 = 14 habilitado; 8 sozinho
+         não). Mas o que ORDENA e o que APARECE é o ponto do ranking, cujo
+         máximo é 12. Sem isso o Mapuche, com 22 acumulados, ficava em 1º
+         à frente do Opereta, que teve a melhor média da prova (11,545). */
+      const pontos = Math.min(HABILITA, brutos);
       /* O que vale é a MELHOR NOTA do cavalo no ciclo — não a média das médias.
          Art. 10, §2º: considera-se a maior média obtida pelo animal entre todas
          as credenciadoras das quais participou. */
       return {
         ...g,
+        pontosAcumulados: brutos,
         pontosBrutos: brutos,
         pontos,
         teto: HABILITA,
         ginetesLista: Array.from(g.ginetes),
         provasCount: g.provas.length,
-        melhorNota: g.melhorMedia,          /* a nota que desempata dentro do mesmo ponto */
+        /* a nota que ordena é a da prova de MAIOR PONTUAÇÃO do ciclo */
+        melhorNota: g.mediaDaProva != null ? g.mediaDaProva : g.melhorMedia,
+        mediaMaiorProva: g.mediaDaProva,
+        mediaMelhor: g.melhorMedia,
         posicaoOficial: g.posicaoOficial,
-        habilitado: pontos >= HABILITA,
+        habilitado: brutos >= HABILITA,
         faltaParaHabilitar: Math.max(0, HABILITA - pontos),
         finalista: g.provas.some(p => p.origem === 'final')
       };
     });
 
-    /* ORDENAÇÃO DO RANKING OFICIAL (conferida nos dois PDFs):
-       1º pelos PONTOS de credenciamento (12 = habilitado, depois 10/8/6/4/2);
-       2º dentro do mesmo ponto, pela MAIOR MÉDIA — a "melhor nota" do cavalo.
-       A posição publicada pela ABCCC é preservada quando existe, para o portal
-       nunca reordenar uma lista oficial. */
+    /* ORDENAÇÃO DO RANKING — conferida linha a linha no documento oficial
+       da ABCCC (Ciclo 2025, Sênior A, 34 conjuntos): TODOS os de 12 pontos
+       vêm primeiro, em média decrescente; depois os de 10, os de 8 e assim
+       por diante — mesmo quando um de 10 tem média melhor que um de 12
+       (pos. 28 pts 12 / média 3,817 vem ANTES da pos. 29 pts 10 / 5,327).
+       Portanto:
+         1º ponto do ranking (12/10/8/6/4/2), que separa os patamares;
+         2º dentro do patamar, a MAIOR MÉDIA DA PROVA.
+       O QUE ESTAVA ERRADO (13/12): o ponto era a SOMA das provas, então o
+       Mapuche, com 22 acumulados, passava na frente de todo mundo. Agora o
+       ponto para em 12 (feito acima) e a média da prova desempata — que é
+       o que o dono cobrou: "o ponto máximo é 12 e tem que colocar em ordem
+       de pontuação de prova". */
     const cmp = (a, b) => {
       if (b.pontos !== a.pontos) return b.pontos - a.pontos;
       const ma = a.melhorNota == null ? -1 : a.melhorNota;
@@ -2195,7 +2227,10 @@ const Motor = (() => {
       media: medias.length ? Math.round((medias.reduce((a, b) => a + b, 0) / medias.length) * 1000) / 1000 : null,
       podios: res.filter(x => x.res.posicao <= 3).length,
       vitorias: res.filter(x => x.res.posicao === 1).length,
+      pontosAcumulados: res.reduce((a, x) => a + (x.res.pontos || 0), 0),
       pontosBrutos: res.reduce((a, x) => a + (x.res.pontos || 0), 0),
+      /* ponto do RANKING para em 12 (regra do dono, 13/12); a soma fica em
+         pontosAcumulados, que é o que habilita */
       pontos: Math.min(12, res.reduce((a, x) => a + (x.res.pontos || 0), 0)),
       res
     };
@@ -3877,7 +3912,7 @@ function rodapeHTML() {
         <h4>Privacidade</h4>
         <p>Contato de anunciante protegido. Dados pessoais mínimos. Política de correção e exclusão na área do usuário.</p>
         <p class="mini">Ciclo ${esc(S.cicloAtivo)}${dataCarga() ? ' · dados de ' + dataCarga() : ''}</p>
-        <p class="mini fraco" title="Versão do site">versão 2026-12-13 00:46 · 5d514ad</p>
+        <p class="mini fraco" title="Versão do site">versão 2026-12-13 11:11 · 972a77a</p>
       </div>
     </div>
   </div></footer>`;
@@ -5731,7 +5766,7 @@ function pgCompetidor(el, r) {
     ${kpi(st.melhor != null ? num(st.melhor, 3) : '—', 'Melhor nota', 'no ciclo')}
     ${kpi(st.desvio != null ? num(st.desvio, 3) : '—', 'Desvio', 'regularidade')}
     ${kpi(st.aproveitamento != null ? st.aproveitamento + '%' : '—', 'Top 10', 'das provas')}
-    ${kpi(st.pontosTotal, 'Pontos', 'somados no ciclo')}
+    ${kpi(Math.min(12, st.pontosTotal), 'Pontos', 'máximo 12 no ranking')}
   </div>
   <div class="grid g2">
     <div class="card"><h2>Evolução por ciclo</h2>${linhaEvolucao(evolucao, { rotulo: 'Média por ciclo' })}
@@ -6539,9 +6574,19 @@ function pgConjunto(el, r) {
   /* pontos de habilitação: SOMA dos pontos das credenciadoras do ciclo.
      Art. 15, §1º: ao ACUMULAR 12 pontos o animal fica habilitado — 12 é a
      meta, não um teto. Somar e parar em 12 escondia a pontuação real. */
-  const pontos = res.reduce((a, x) => a + (x.res.pontos || 0), 0);
-  const pontosBrutos = pontos;
+  /* O PONTO PARA EM 12 (ordem de 13/12): ninguém faz mais que 12 para se
+     habilitar, mesmo competindo em várias provas. A soma fica guardada
+     apenas como histórico (`pontosAcumulados`), não vai para a tela. */
+  const pontosAcumulados = res.reduce((a, x) => a + (x.res.pontos || 0), 0);
+  const pontos = Math.min(12, pontosAcumulados);
+  const pontosBrutos = pontosAcumulados;
   const melhorNota = notas.length ? Math.max(...notas) : null;
+  /* A MÉDIA QUE VALE É A DA PROVA QUE FEZ MAIS PONTOS (ordem de 13/12).
+     A maior nota de todas fica como referência ("melhor nota"), mas quem
+     ordena o ranking é a nota da prova de maior pontuação. */
+  const provaQueVale = res.slice().sort((a, b) =>
+    ((b.res.pontos || 0) - (a.res.pontos || 0)) || ((b.res.media || 0) - (a.res.media || 0)))[0];
+  const mediaQueVale = provaQueVale && provaQueVale.res.media != null ? provaQueVale.res.media : melhorNota;
   const evolucao = res.map(x => ({ rotulo: dataBR((eventoDe(x.ins.eventoId) || {}).dataInicio).slice(0, 5), valor: x.res.media }));
 
   el.innerHTML = `
@@ -6553,9 +6598,11 @@ function pgConjunto(el, r) {
     ${kpi(res.length, 'Provas', 'com resultado')}
     ${kpi(res.filter(x => x.res.posicao === 1).length, 'Vitórias', '1º na categoria')}
     ${kpi(res.filter(x => x.res.posicao <= 3).length, 'Pódios', 'até 3º lugar')}
-    ${kpi(melhorNota != null ? num(melhorNota, 3) : '—', 'Melhor nota', 'ordena o ranking')}
+    ${kpi(melhorNota != null ? num(melhorNota, 3) : '—', 'Melhor nota', 'de todas as provas')}
     ${kpi(notas.length ? num(notas.reduce((a, b) => a + b, 0) / notas.length, 3) : '—', 'Média', 'das provas do conjunto')}
-    ${kpi(pontos, 'Pontos', pontos >= 12 ? 'habilitado' : 'abaixo de 12')}
+    ${kpi(pontos, 'Pontos', 'máximo 12 · ranking')}
+    ${(mediaQueVale != null && Math.abs((mediaQueVale||0) - (melhorNota||0)) > 0.0005)
+      ? kpi(num(mediaQueVale, 3), 'Média que vale', 'nota da prova de maior ponto') : ''}
   </div>
   ${evolucao.length > 1 ? `<div class="card"><h2>Evolução nas provas</h2>${linhaEvolucao(evolucao, { rotulo: 'Nota por prova' })}
     <div class="fonte-linha">Evolução na ordem cronológica das provas publicadas deste conjunto.</div></div>` : ''}
