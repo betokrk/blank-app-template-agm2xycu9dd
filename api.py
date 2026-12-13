@@ -135,7 +135,28 @@ def saude():
     try:
         n = consultar("select count(*) c from animal", um=True)["c"]
         v = consultar("select max(versao) v from schema_version", um=True)["v"]
-        return jsonify(ok=True, animais=n, versao_banco=v)
+        # DIAGNÓSTICO DO ANALYTICS: só contagens, nenhum dado de pessoa.
+        # Serve para provar, do lado de fora, se a visita está chegando e se
+        # está sendo classificada — sem precisar de login no painel.
+        vis = {}
+        try:
+            vis = consultar("""
+                select count(*) filter (where not eh_robo)::int as pessoas,
+                       count(*) filter (where eh_robo)::int     as robos,
+                       count(distinct visitante) filter (where not eh_robo)::int as visitantes,
+                       coalesce(to_char(max(quando) at time zone 'America/Sao_Paulo',
+                                        'DD/MM HH24:MI'),'-') as ultima
+                  from visita_evento""", um=True) or {}
+            vis["por_dia"] = consultar("""
+                select to_char(dia,'DD/MM') as dia,
+                       count(*) filter (where not eh_robo)::int as pessoas,
+                       count(distinct visitante) filter (where not eh_robo)::int as visitantes
+                  from visita_evento
+                 where dia >= current_date - 7
+                 group by dia order by dia""")
+        except Exception as e:
+            vis = {"erro": str(e)[:150]}
+        return jsonify(ok=True, animais=n, versao_banco=v, visitas=vis)
     except Exception as e:
         return jsonify(ok=False, erro=str(e)[:200]), 500
 
