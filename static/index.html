@@ -3940,7 +3940,7 @@ function rodapeHTML() {
         <h4>Privacidade</h4>
         <p>Contato de anunciante protegido. Dados pessoais mínimos. Política de correção e exclusão na área do usuário.</p>
         <p class="mini">Ciclo ${esc(S.cicloAtivo)}${dataCarga() ? ' · dados de ' + dataCarga() : ''}</p>
-        <p class="mini fraco" title="Versão do site">versão 2026-12-13 23:16 · 847e1c3</p>
+        <p class="mini fraco" title="Versão do site">versão 2026-12-13 23:27 · d29c5a6</p>
       </div>
     </div>
   </div></footer>`;
@@ -7996,8 +7996,38 @@ function posicoesDosNomes(provas) {
        até achar uma faixa livre. */
     const jaPostas = [];
     pos.forEach(v => { if (v && v.r) jaPostas.push(v.r); });
-    const livreNaColuna = (r) => {
+
+    /* O NOME NÃO PODE SAIR DO DESENHO DO ESTADO.
+       Rodando na coluna, os nomes desciam até achar vaga e iam parar lá
+       embaixo, no vazio ao lado do Rio Grande do Sul — fora do contorno.
+       "Caxias Do Sul" e "Cachoeira Do Sul" apareciam abaixo do mapa, como
+       se fossem de outro estado. Agora a caixa precisa estar sobre a terra:
+       é o teste que o olho faz e a conta não fazia. */
+    const terraPath = (() => {
+      try { return document.querySelector('.mapa-terra'); } catch (e) { return null; }
+    })();
+    const sobreTerra = (r) => {
+      if (!terraPath) return true;
+      try {
+        const pts = [[r.x + 2, r.y + r.h / 2], [r.x + r.w / 2, r.y + r.h / 2],
+                     [r.x + r.w - 2, r.y + r.h / 2]];
+        return pts.some(pt => terraPath.isPointInFill(new DOMPoint(pt[0], pt[1])));
+      } catch (e) { return true; }
+    };
+
+    /* A ETIQUETA NÃO PODE IR PARA LONGE DO SEU PINO.
+       O nome pode sair de cima da cidade em mapa cheio, mas tem de ficar a
+       uma distância que a linha-guia ainda explique. Sem este teto o nome
+       de Caxias do Sul (pino no meio do mapa) descia para o rodapé. */
+    const DIST_MAX = 210;
+
+    const livreNaColuna = (r, pinoX, pinoY) => {
       if (r.x < 1 || r.y < 1 || r.x + r.w > CX - 1 || r.y + r.h > CY - 1) return false;
+      if (!sobreTerra(r)) return false;
+      if (pinoX != null && pinoY != null) {
+        const cx = r.x + r.w / 2, cy = r.y + r.h / 2;
+        if (Math.hypot(cx - pinoX, cy - pinoY) > DIST_MAX) return false;
+      }
       return !jaPostas.some(o =>
         r.x - MARGEM_COL < o.x + o.w && o.x < r.x + r.w + MARGEM_COL
         && r.y - MARGEM_COL < o.y + o.h && o.y < r.y + r.h + MARGEM_COL);
@@ -8029,13 +8059,28 @@ function posicoesDosNomes(provas) {
         y: y - ALT_L / 2, w, h: ALT_L });
       let txtY = y0 + i * PASSO + ALT_L / 2;
       let achou = false;
+      /* 1) da posição ideal para baixo; 2) de cima para baixo; 3) sobe a
+         partir da ideal. Todas exigem estar sobre a terra e perto do pino. */
       for (let y = txtY; y <= CY - ALT_L / 2; y += PASSO) {
-        if (livreNaColuna(caixa(y))) { txtY = y; achou = true; break; }
+        if (livreNaColuna(caixa(y), o.x, o.y)) { txtY = y; achou = true; break; }
       }
       if (!achou) {
         for (let y = ALT_L / 2 + 2; y <= CY - ALT_L / 2; y += PASSO) {
-          if (livreNaColuna(caixa(y))) { txtY = y; achou = true; break; }
+          if (livreNaColuna(caixa(y), o.x, o.y)) { txtY = y; achou = true; break; }
         }
+      }
+      if (!achou) {
+        for (let y = y0 + i * PASSO + ALT_L / 2 - PASSO; y > ALT_L / 2; y -= PASSO) {
+          if (livreNaColuna(caixa(y), o.x, o.y)) { txtY = y; achou = true; break; }
+        }
+      }
+      if (!achou) {
+        /* não há vaga decente na coluna: mantém o nome perto do pino, no
+           lugar que já tinha sido calculado (melhor perto e cheio do que
+           jogado fora do estado) */
+        const antigo2 = pos.get(k);
+        if (antigo2) return;
+        txtY = caixa(y0 + i * PASSO + ALT_L / 2).y + ALT_L / 2;
       }
       if (achou) jaPostas.push(caixa(txtY));
       const antigo = pos.get(k) || {};
