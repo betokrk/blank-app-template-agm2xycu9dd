@@ -3940,7 +3940,7 @@ function rodapeHTML() {
         <h4>Privacidade</h4>
         <p>Contato de anunciante protegido. Dados pessoais mínimos. Política de correção e exclusão na área do usuário.</p>
         <p class="mini">Ciclo ${esc(S.cicloAtivo)}${dataCarga() ? ' · dados de ' + dataCarga() : ''}</p>
-        <p class="mini fraco" title="Versão do site">versão 2026-12-13 23:06 · 9fee49a</p>
+        <p class="mini fraco" title="Versão do site">versão 2026-12-13 23:16 · 847e1c3</p>
       </div>
     </div>
   </div></footer>`;
@@ -7979,14 +7979,38 @@ function posicoesDosNomes(provas) {
        menos de 55 unidades (a borda direita tem cidades do litoral) */
     /* A coluna fica na BORDA DIREITA do desenho (área do mar, sempre livre
        de cidades do Sul). O texto cresce para a esquerda a partir dela. */
-    const wMax = Math.max.apply(null, grudadas.map(o => largTextoMapa(o.p.cidade)));
-    const COL_X = CX - 5;                 /* borda direita do texto */
     const ALT_L = ALT;                    /* altura de cada etiqueta */
     const PASSO = ALT_L + 5;              /* empilhamento sem encostar */
+    const MARGEM_COL = 8;                 /* folga entre a coluna e o resto */
 
     /* ordena pela posição vertical do pino para as linhas não se cruzarem */
     const ord = grudadas.slice().sort((a, b) => a.y - b.y);
     const alturaTotal = ord.length * PASSO;
+
+    /* AS CAIXAS QUE JÁ EXISTEM. A coluna descia colada na borda direita e
+       invadia os nomes que ficam fora dela: "Passo Fundo" batia em
+       "Araranguá", "Caxias Do Sul" em "Araranguá" e "Cachoeira Do Sul" em
+       "Viamão" — no celular o mapa aparece com 48% do tamanho do desenho, e
+       dois nomes a 2px viram um só ("Viamão Cachoeira Do Sul"). Agora cada
+       linha da coluna é testada contra as caixas já posicionadas e desce
+       até achar uma faixa livre. */
+    const jaPostas = [];
+    pos.forEach(v => { if (v && v.r) jaPostas.push(v.r); });
+    const livreNaColuna = (r) => {
+      if (r.x < 1 || r.y < 1 || r.x + r.w > CX - 1 || r.y + r.h > CY - 1) return false;
+      return !jaPostas.some(o =>
+        r.x - MARGEM_COL < o.x + o.w && o.x < r.x + r.w + MARGEM_COL
+        && r.y - MARGEM_COL < o.y + o.h && o.y < r.y + r.h + MARGEM_COL);
+    };
+    /* LADO DA COLUNA: o lado oposto ao das cidades que foram para ela.
+       Passo Fundo, Caxias do Sul e Cachoeira do Sul ficam no centro/nordeste
+       do desenho; na borda DIREITA as linhas-guia atravessavam o mapa
+       inteiro e passavam por cima de outros nomes. A coluna vai para o lado
+       mais próximo do conjunto, onde houver espaço livre. */
+    const wMax = Math.max.apply(null, ord.map(o => largTextoMapa(o.p.cidade)));
+    const xMedioPinos = ord.reduce((s, o) => s + o.x, 0) / ord.length;
+    const colunaDireita = xMedioPinos < CX / 2;   /* cidades à esquerda → coluna à direita */
+    const COL_X = colunaDireita ? CX - 5 : 5 + wMax;
     /* centro da coluna na altura média dos pinos, limitado ao mapa */
     let y0 = ord.reduce((s, o) => s + o.y, 0) / ord.length - alturaTotal / 2;
     y0 = Math.max(6, Math.min(CY - alturaTotal - 6, y0));
@@ -7994,14 +8018,32 @@ function posicoesDosNomes(provas) {
     ord.forEach((o, i) => {
       const p = o.p;
       const w = largTextoMapa(p.cidade);
-      const txtY = y0 + i * PASSO + ALT_L / 2;     /* linha de base do centro */
       const k = chaveCidade(p.cidade);
+
+      /* FAXA LIVRE: testa da posição ideal até o fim do mapa e, se não
+         houver, varre o mapa inteiro de cima para baixo. A busca anterior
+         desistia no fim da tela e aceitava o nome por cima de outro
+         ("Caxias Do Sul" batia em "Bagé"). Só depois de varrer tudo é que
+         aceita o último lugar testado. */
+      const caixa = (y) => ({ x: colunaDireita ? COL_X - w : COL_X,
+        y: y - ALT_L / 2, w, h: ALT_L });
+      let txtY = y0 + i * PASSO + ALT_L / 2;
+      let achou = false;
+      for (let y = txtY; y <= CY - ALT_L / 2; y += PASSO) {
+        if (livreNaColuna(caixa(y))) { txtY = y; achou = true; break; }
+      }
+      if (!achou) {
+        for (let y = ALT_L / 2 + 2; y <= CY - ALT_L / 2; y += PASSO) {
+          if (livreNaColuna(caixa(y))) { txtY = y; achou = true; break; }
+        }
+      }
+      if (achou) jaPostas.push(caixa(txtY));
       const antigo = pos.get(k) || {};
       pos.set(k, {
         ...antigo,
         txtX: COL_X, txtY,
-        anc: 'end',                                /* cresce para a esquerda */
-        r: { x: COL_X - w, y: txtY - ALT_L / 2, w, h: ALT_L },
+        anc: colunaDireita ? 'end' : 'start',      /* cresce para fora do mapa */
+        r: { x: colunaDireita ? COL_X - w : COL_X, y: txtY - ALT_L / 2, w, h: ALT_L },
         longe: true, wTxt: w,
         pinoX: o.x, pinoY: o.y,
         coluna: true
